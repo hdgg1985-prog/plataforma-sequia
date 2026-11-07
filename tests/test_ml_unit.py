@@ -1,0 +1,139 @@
+"""Pruebas unitarias del núcleo científico (sin base de datos)."""
+from __future__ import annotations
+
+import numpy as np
+import pandas as pd
+import pytest
+
+from ml.data.schema import clean, coerce, validate
+from ml.data.synthetic import generate
+from ml.evaluation import metrics as M
+from ml.evaluation.splits import RollingOriginSplit, temporal_holdout
+from ml.evaluation.stats_tests import diebold_mariano, friedman_with_posthoc, holm, mcnemar
+from ml.monitoring.drift import psi
+from ml.preprocessing.features import FEATURES, modeling_table
+from ml.preprocessing.spi import SPICalculator, spi_category
+
+
+@pytest.fixture(scope="module")
+def obs():
+    df, _ = clean(coerce(generate(start="1981-01-01", end="2010-12-01", seed=1)))
+    return df
+
+
+def test_synthetic_reproducible():
+    a, b = generate(seed=7), generate(seed=7)
+    pd.testing.assert_frame_equal(a, b)
+    assert not generate(seed=8).equals(a)
+
+
+def test_validation_detects_errors():
+    bad = pd.DataFrame({"station_code": ["TRU", "TRU", "XXX"], "date": ["2020-01-01", "2020-01-01", "fecha"], "precip_mm": [1, -5, 2]})
+    rep = validate(coerce(bad), known_stations={"TRU"})
+    assert not rep.ok
+    assert rep.duplicates == 1
+    assert any("fecha" in e for e in rep.errors)
+    assert rep.out_of_range.get("precip_mm") == 1
+
+
+def test_validation_missing_columns():
+    rep = validate(pd.DataFrame({"x": [1]}))
+    assert not rep.ok and "obligatorias" in rep.errors[0]
+
+
+def test_clean_removes_duplicates_and_impossible_values():
+    df = coerce(pd.DataFrame({"station_code": ["TRU"] * 3, "date": ["2020-01-01", "2020-01-01", "2020-03-01"], "precip_mm": [1, 2, -3],
+                              "rh_pct": [50, 50, 150]}))
+    out, log = clean(df)
+    assert log["duplicados_eliminados"] == 1
+    assert len(out) == 3  # se completa febrero
+    assert out["precip_mm"].isna().sum() == 2 and out["rh_pct"].isna().sum() == 2
+
+
+def test_spi_is_standard_normal(obs):
+    spi = SPICalculator(scales=(3,)).fit(obs).transform(obs)["spi3"].dropna()
+    assert abs(spi.mean()) < 0.1
+    assert 0.85 < spi.std() < 1.15
+    assert spi_category(-1.7) == "Sequía severa" and spi_category(0.2) == "Normal"
+
+
+def test_features_are_causal(obs):
+    tab, fb = modeling_table(obs, horizon=3, reference_end="2005-01-01")
+    assert set(FEATURES) <= set(tab.columns)
+    g = tab[tab["station_code"] == "HUA"].set_index("date")
+    # el objetivo en t debe ser el SPI-3 actual de t+3
+    t = g.index[20]
+    assert np.isclose(g.loc[t, "y_spi3"], g.loc[t + pd.DateOffset(months=3), "spi3"])
+    assert np.isclose(g.loc[t, "spi3_lag1"], g.loc[t - pd.DateOffset(months=1), "spi3"])
+
+
+def test_rolling_origin_has_gap_and_no_overlap(obs):
+    tab, _ = modeling_table(obs, 2, "2005-01-01")
+    cv = RollingOriginSplit(tab["date"], n_splits=4, gap=2)
+    for tr, va in cv.split():
+        assert tab["date"].iloc[tr].max() < tab["date"].iloc[va].min() - pd.DateOffset(months=1)
+        assert len(set(tr) & set(va)) == 0
+
+
+def test_holdout_no_target_leakage(obs):
+    tab, _ = modeling_table(obs, 3, "2005-01-01")
+    tr, te = temporal_holdout(tab, "2005-01-01", 3)
+    assert tr["target_date"].max() < pd.Timestamp("2005-01-01") <= te["date"].min()
+
+
+def test_regression_metrics_known_values():
+    y = np.array([0.0, 1.0, -1.0, 2.0])
+    m = M.regression_metrics(y, y + 0.5, y_persist=np.zeros(4))
+    assert np.isclose(m["mae"], 0.5) and np.isclose(m["rmse"], 0.5) and np.isclose(m["sesgo"], 0.5)
+
+
+def test_classification_metrics_known_values():
+    y = np.array([0, 0, 1, 1])
+    p = np.array([0.1, 0.6, 0.4, 0.9])
+    m = M.classification_metrics(y, p, 0.5)
+    assert (m["tp"], m["fp"], m["tn"], m["fn"]) == (1, 1, 1, 1)
+    assert np.isclose(m["accuracy"], 0.5) and np.isclose(m["especificidad"], 0.5)
+    assert np.isclose(m["auc_roc"], 0.75)
+
+
+def test_holm_monotone():
+    adj = holm({"a": 0.01, "b": 0.04, "c": 0.03})
+    assert adj["a"] == pytest.approx(0.03) and adj["c"] == pytest.approx(0.06) and adj["b"] == pytest.approx(0.06)
+
+
+def test_dm_detects_better_forecast():
+    rng = np.random.default_rng(0)
+    e1, e2 = rng.normal(0, 1, 300), rng.normal(0, 2, 300)
+    r = diebold_mariano(e1 ** 2, e2 ** 2, h=1)
+    assert r["estadistico"] < 0 and r["p_valor"] < 0.01
+
+
+def test_mcnemar_and_friedman():
+    y = np.array([1] * 50 + [0] * 50)
+    a = y.copy()
+    b = y.copy()
+    b[:30] = 0
+    assert mcnemar(y, a, b)["p_valor"] < 0.01
+    fr = friedman_with_posthoc({"m1": [1, 1.1, 0.9, 1.0, 1.05], "m2": [2, 2.1, 1.9, 2.2, 2.0], "m3": [3, 3.1, 2.9, 3.0, 3.2]}, higher_better=False)
+    assert fr["friedman"]["p_valor"] < 0.05 and fr["rangos_medios"]["m1"] == 1.0
+
+
+def test_psi_stable_vs_shifted():
+    rng = np.random.default_rng(1)
+    ref = rng.normal(0, 1, 5000)
+    q = np.quantile(ref, np.linspace(0, 1, 11)).tolist()
+    assert psi(q, rng.normal(0, 1, 2000)) < 0.05
+    assert psi(q, rng.normal(1.5, 1, 2000)) > 0.25
+    # variable discreta (p. ej. altitud de 8 estaciones): misma mezcla → PSI ≈ 0 (antes daba un falso positivo)
+    disc = rng.choice([34, 70, 150, 1270, 3180, 3300], 4000, p=[.1, .1, .1, .1, .3, .3])
+    qd = np.quantile(disc, np.linspace(0, 1, 11)).tolist()
+    same = rng.choice([34, 70, 150, 1270, 3180, 3300], 1000, p=[.1, .1, .1, .1, .3, .3])
+    assert psi(qd, same.astype(float), disc.astype(float)) < 0.05
+
+
+def test_best_threshold_in_unit_interval():
+    rng = np.random.default_rng(2)
+    y = rng.integers(0, 2, 200)
+    p = np.clip(y * 0.6 + rng.normal(0.2, 0.2, 200), 0, 1)
+    t = M.best_threshold(y, p)
+    assert 0 < t < 1

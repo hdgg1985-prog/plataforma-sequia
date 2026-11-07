@@ -1,0 +1,62 @@
+# Despliegue con Docker Compose:  docker compose --env-file .env up -d --build
+# Variables requeridas en .env (ver .env.example): DB_OWNER_PASSWORD, DB_APP_PASSWORD, PG_SUPERUSER_PASSWORD,
+# SECRET_KEY, INITIAL_ADMIN_PASSWORD.
+services:
+  db:
+    image: postgres:16
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ${PG_SUPERUSER_PASSWORD}
+      POSTGRES_DB: postgres
+      DB_NAME: ${DB_NAME:-cds_hidrico}
+      DB_OWNER: ${DB_OWNER:-cds_owner}
+      DB_OWNER_PASSWORD: ${DB_OWNER_PASSWORD}
+      DB_APP_USER: ${DB_APP_USER:-cds_app}
+      DB_APP_PASSWORD: ${DB_APP_PASSWORD}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./database/docker-init.sh:/docker-entrypoint-initdb.d/10-init.sh:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres"]
+      interval: 5s
+      retries: 20
+
+  api:
+    build: { context: ., dockerfile: docker/Dockerfile }
+    restart: unless-stopped
+    depends_on: { db: { condition: service_healthy } }
+    env_file: .env
+    environment:
+      DATABASE_URL: postgresql+psycopg://${DB_APP_USER:-cds_app}:${DB_APP_PASSWORD}@db:5432/${DB_NAME:-cds_hidrico}
+      DATABASE_OWNER_URL: postgresql+psycopg://${DB_OWNER:-cds_owner}:${DB_OWNER_PASSWORD}@db:5432/${DB_NAME:-cds_hidrico}
+      PG_BIN_DIR: /usr/bin
+      APP_ENV: produccion
+    command: >
+      sh -c "python scripts/init_db.py && uvicorn backend.main:app --host 0.0.0.0 --port 8000 --workers 1 --proxy-headers"
+    volumes:
+      - artifacts:/app/artifacts
+      - datasets:/app/datasets
+      - reports:/app/reports/generados
+      - backups:/app/backups
+    ports: ["8000:8000"]
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://localhost:8000/api/v1/health"]
+      interval: 10s
+      retries: 30
+
+  frontend:
+    build: { context: ., dockerfile: docker/Dockerfile }
+    restart: unless-stopped
+    depends_on: { api: { condition: service_healthy } }
+    environment:
+      API_URL: http://api:8000
+    command: streamlit run frontend/app.py --server.port 8501 --server.address 0.0.0.0 --server.headless true --browser.gatherUsageStats false
+    ports: ["8501:8501"]
+
+volumes:
+  pgdata: {}
+  artifacts: {}
+  datasets: {}
+  reports: {}
+  backups: {}

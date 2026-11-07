@@ -1,0 +1,23 @@
+.env
+secrets/
+.venv/
+__pycache__/
+*.pyc
+database/pgdata/
+database/*.log
+artifacts/
+backups/
+reports/generados/
+reports/_pruebas/
+datasets/raw/
+datasets/processed/
+datasets/synthetic/
+.pytest_cache/
+mlruns/
+tools/
+
+# Imágenes cargadas en el módulo «Datos e imágenes» (no versionar)
+datasets/imagenes/
+
+logs/
+*.zip

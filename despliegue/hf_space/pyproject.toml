@@ -1,0 +1,26 @@
+[project]
+name = "plataforma-ia-sequia-la-libertad"
+version = "1.0.0"
+description = "Plataforma de IA para el pronóstico de SPI-3 y riesgo de sequía en cuencas de La Libertad (CRISP-DM)"
+requires-python = ">=3.11"
+dependencies = [
+  "fastapi>=0.115", "uvicorn>=0.30", "python-multipart>=0.0.9", "email-validator>=2.1",
+  "sqlalchemy>=2.0.30", "alembic>=1.13", "psycopg[binary]>=3.2", "argon2-cffi>=23.1",
+  "pandas>=2.2", "numpy>=1.26", "scipy>=1.13", "scikit-learn>=1.5", "xgboost>=2.1",
+  "optuna>=4.0", "shap>=0.46", "lime>=0.2.0.1", "mlflow>=2.16",
+  "plotly>=5.24", "kaleido>=1.0", "matplotlib>=3.9", "seaborn>=0.13",
+  "reportlab>=4.2", "python-docx>=1.1", "openpyxl>=3.1",
+  "streamlit>=1.40", "requests>=2.32", "joblib>=1.4",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8.0", "httpx>=0.27", "pypdf>=4.0"]
+local-postgres = ["pgserver>=0.1.4"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+markers = ["lento: pruebas de extremo a extremo que entrenan modelos (minutos)"]
+filterwarnings = ["ignore::DeprecationWarning", "ignore::FutureWarning", "ignore::UserWarning"]
+
+[tool.ruff]
+line-length = 140

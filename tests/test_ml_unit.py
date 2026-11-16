@@ -67,6 +67,20 @@ def test_features_are_causal(obs):
     assert np.isclose(g.loc[t, "spi3_lag1"], g.loc[t - pd.DateOffset(months=1), "spi3"])
 
 
+def test_target_from_other_rain_source(obs):
+    """precip_obj_mm cambia sólo el objetivo; los predictores siguen con precip_mm (opción D: CHIRPS → PISCOp)."""
+    base, _ = modeling_table(obs, horizon=1, reference_end="2005-01-01")
+    same, _ = modeling_table(obs.assign(precip_obj_mm=obs["precip_mm"]), horizon=1, reference_end="2005-01-01")
+    assert np.allclose(base["y_spi3"], same["y_spi3"]) and base[FEATURES].equals(same[FEATURES])
+    rng = np.random.default_rng(0)
+    other = obs.assign(precip_obj_mm=obs["precip_mm"] * rng.uniform(0.3, 1.7, len(obs)))
+    tab, fb = modeling_table(other, horizon=1, reference_end="2005-01-01")
+    m = base.merge(tab, on=["station_code", "date"], suffixes=("_a", "_b"))
+    assert np.allclose(m["spi3_a"], m["spi3_b"])                     # predictor intacto
+    assert not np.allclose(m["y_spi3_a"], m["y_spi3_b"])             # objetivo distinto
+    assert fb.transform(obs, with_target=False).shape[0] > 0         # inferencia no necesita la otra fuente
+
+
 def test_rolling_origin_has_gap_and_no_overlap(obs):
     tab, _ = modeling_table(obs, 2, "2005-01-01")
     cv = RollingOriginSplit(tab["date"], n_splits=4, gap=2)

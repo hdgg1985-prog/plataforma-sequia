@@ -50,6 +50,11 @@ class FeatureBuilder:
     def fit(self, obs: pd.DataFrame) -> FeatureBuilder:
         ref = obs if self.reference_end is None else obs[obs["date"] < pd.Timestamp(self.reference_end)]
         self.spi_.fit(ref)
+        # Objetivo con OTRA fuente de lluvia (columna opcional precip_obj_mm): los predictores siguen usando
+        # precip_mm; sólo el SPI-3 objetivo (y la sequía) se calcula con precip_obj_mm, ajustado en el mismo periodo.
+        self.spi_obj_ = None
+        if "precip_obj_mm" in obs.columns and obs["precip_obj_mm"].notna().any():
+            self.spi_obj_ = SPICalculator(scales=(3,)).fit(ref.assign(precip_mm=ref["precip_obj_mm"]))
         r = ref.assign(month=ref["date"].dt.month)
         self.clim_ = r.groupby(["station_code", "month"])[["t2m_c", "rh_pct"]].mean().rename(
             columns={"t2m_c": "t2m_clim", "rh_pct": "rh_clim"}).reset_index()
@@ -88,8 +93,16 @@ class FeatureBuilder:
         df["is_sierra"] = df["station_code"].map(
             lambda c: 1.0 if STATION_BY_CODE.get(c, {}).get("region_type") == "sierra" else 0.0)
         if with_target:
+            spi_obj = getattr(self, "spi_obj_", None)   # bundles antiguos no tienen el atributo
+            if spi_obj is not None and "precip_obj_mm" in obs.columns:
+                t = spi_obj.transform(obs.assign(precip_mm=obs["precip_obj_mm"]))[["station_code", "date", "spi3"]]
+                df = df.merge(t.rename(columns={"spi3": "spi3_obj"}), on=["station_code", "date"], how="left")
+                df = df.sort_values(["station_code", "date"]).reset_index(drop=True)
+                base = "spi3_obj"
+            else:
+                base = "spi3"
             g = df.groupby("station_code", group_keys=False)
-            df["y_spi3"] = g["spi3"].shift(-h)
+            df["y_spi3"] = g[base].shift(-h)
             df["y_drought"] = (df["y_spi3"] <= DROUGHT_THRESHOLD).astype(float)
             df.loc[df["y_spi3"].isna(), "y_drought"] = np.nan
         keep = ["station_code", "date", "target_date", "precip_mm"] + FEATURES

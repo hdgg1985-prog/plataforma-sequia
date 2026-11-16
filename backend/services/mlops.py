@@ -86,6 +86,9 @@ def _run_experiment(exp_id: int, job_id: int, user_id: int, correlation_id: str 
         db.get(Job, job_id).status = "EJECUTANDO"
         obs = load_observations(db, exp.dataset_version_id)
         task, horizon, cfg = exp.task, exp.horizon, dict(exp.config)
+        if cfg.get("objetivo_version_id"):   # objetivo (SPI-3 futuro) con la lluvia de otra versión de dataset
+            tgt = load_observations(db, int(cfg["objetivo_version_id"]))[["station_code", "date", "precip_mm"]]
+            obs = obs.merge(tgt.rename(columns={"precip_mm": "precip_obj_mm"}), on=["station_code", "date"], how="left")
         user = db.get(User, user_id)
     out_dir = s.artifacts_dir / "experimentos" / f"exp_{exp_id:04d}"
 

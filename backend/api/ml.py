@@ -139,6 +139,16 @@ def rollback(body: RollbackIn, request: Request, p: Principal = Depends(require(
     return {"mensaje": f"Revertido a {mv.model.name} v{mv.version}"}
 
 
+@router.post("/models/retire")
+def retire(body: RollbackIn, request: Request, p: Principal = Depends(require("modelos:editar", "monitoreo:ejecutar")),
+           db: Session = Depends(get_db)):
+    """Retira de producción (sin reemplazo) el modelo de una tarea y horizonte; queda archivado."""
+    mv = mlops.retire(db, body.task, body.horizon, p.user, body.reason)
+    audit.record(module="modelos", operation="retirar_modelo", user=p.user, correlation_id=_cid(request),
+                 input_summary=body.model_dump(), output_summary={"model_version_id": mv.id})
+    return {"mensaje": f"{mv.model.name} v{mv.version} retirado de producción ({body.task}, h = {body.horizon})"}
+
+
 @router.get("/deployments")
 def deployments(p: Principal = Depends(require("monitoreo:ver")), db: Session = Depends(get_db)):
     rows = db.execute(select(Deployment).order_by(Deployment.id.desc())).scalars()

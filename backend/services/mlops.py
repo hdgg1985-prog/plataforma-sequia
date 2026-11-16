@@ -214,6 +214,18 @@ def rollback(db: Session, task: str, horizon: int, user: User, reason: str | Non
     return prev
 
 
+def retire(db: Session, task: str, horizon: int, user: User, reason: str | None) -> ModelVersion:
+    """Retira de producción el modelo de (tarea, horizonte) SIN reemplazo: queda archivado (no se borra) y la tarea
+    deja de ofrecerse. Para reactivarlo, promover de nuevo esa versión (o una nueva)."""
+    cur = production_version(db, task, horizon)
+    if cur is None:
+        raise HTTPException(404, "No hay modelo en producción para esa tarea y horizonte")
+    cur.stage = "archivado"
+    db.add(Deployment(model_version_id=cur.id, previous_version_id=None, action="retirar", reason=reason, user_id=user.id))
+    db.commit()
+    return cur
+
+
 # ------------------------------------------------------------------ inferencia
 def _bundle_for(db: Session, task: str, horizon: int):
     mv = production_version(db, task, horizon)

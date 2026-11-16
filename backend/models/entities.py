@@ -662,7 +662,7 @@ class Deployment(Base):
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     model_version_id: Mapped[int] = mapped_column(ForeignKey("model_versions.id"))
     previous_version_id: Mapped[int | None] = mapped_column(ForeignKey("model_versions.id"))
-    action: Mapped[str] = mapped_column(String(20))  # promover | revertir
+    action: Mapped[str] = mapped_column(String(20))  # promover | revertir | retirar
     reason: Mapped[str | None] = mapped_column(Text)
     user_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())

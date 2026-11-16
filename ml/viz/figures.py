@@ -354,6 +354,23 @@ def local_contrib(contribs: list[dict], fuente: str) -> Figura:
     return Figura(fig, "Explicación local", txt, fuente)
 
 
+def flow_vs_normal(serie: pd.DataFrame, rio: str, fuente: str) -> Figura:
+    """Caudal mensual observado frente a la mediana y la banda normal (percentiles 20–80) del mismo mes."""
+    d = serie.assign(date=pd.to_datetime(serie["date"]))
+    fig = go.Figure()
+    fig.add_trace(go.Scatter(x=d["date"], y=d["p80_m3s"], mode="lines", line=dict(width=0), showlegend=False, hoverinfo="skip"))
+    fig.add_trace(go.Scatter(x=d["date"], y=d["p20_m3s"], mode="lines", line=dict(width=0), fill="tonexty",
+                             fillcolor="rgba(86,180,233,0.25)", name="Rango normal (P20–P80)"))
+    fig.add_trace(go.Scatter(x=d["date"], y=d["normal_m3s"], mode="lines", line=dict(dash="dash"), name="Normal (mediana)"))
+    fig.add_trace(go.Scatter(x=d["date"], y=d["caudal_m3s"], mode="lines+markers", name="Caudal observado"))
+    title = f"Caudal mensual – {rio}"
+    _layout(fig, title, "Mes", "Caudal (m³/s)")
+    bajo = int((d["caudal_m3s"] <= d["p20_m3s"]).sum())
+    txt = (f"{len(d)} meses; {bajo} por debajo del percentil 20 (caudal bajo). Último: {d['caudal_m3s'].iloc[-1]:.1f} m³/s frente a "
+           f"una normal de {d['normal_m3s'].iloc[-1]:.1f} m³/s.") if len(d) else "Sin datos."
+    return Figura(fig, title, txt, fuente)
+
+
 def trend_line(df: pd.DataFrame, x: str, y: str, title: str, xt: str, yt: str, fuente: str) -> Figura:
     fig = go.Figure(go.Scatter(x=df[x], y=df[y], mode="lines+markers"))
     _layout(fig, title, xt, yt)

@@ -1,12 +1,46 @@
 """Dashboard ejecutivo y operacional (contenido diferenciado por rol)."""
 from __future__ import annotations
 
+import numpy as np
 import pandas as pd
 import streamlit as st
 
 from frontend.components import api, ui
 from ml.viz import figures as F
 from reporting.builder import Tabla
+
+
+def _disponibilidad() -> None:
+    """Disponibilidad hídrica superficial observada (caudal de ANA). El invitado no la ve (datos de la cuenta del usuario)."""
+    try:
+        w = api.get("/water/status")
+    except api.ApiError:
+        return
+    st.subheader("💧 Disponibilidad hídrica superficial (caudal de los ríos)")
+    st.caption(f"{w['alcance']} Fuente: {w['fuente']}. {w['advertencia']}")
+    rios = pd.DataFrame(w["rios"])
+    if rios.empty:
+        st.info("No hay caudales observados registrados.")
+        return
+    act = rios[~rios["historica"]]
+    if len(act):
+        c = st.columns(len(act))
+        for col, r in zip(c, act.itertuples()):
+            pct = "" if pd.isna(r.pct_de_lo_normal) else f"{r.pct_de_lo_normal:.0f} % de lo normal · "
+            ui.kpi(col, r.rio, f"{r.caudal_m3s:.1f} m³/s", f"{pct}{r.categoria} · {r.ultimo_mes[:7]}")
+    t = rios.rename(columns={"rio": "Río (estación)", "abastece": "Abastece", "ultimo_mes": "Último mes", "caudal_m3s": "Caudal (m³/s)",
+                             "normal_m3s": "Normal (m³/s)", "pct_de_lo_normal": "% de lo normal", "categoria": "Condición",
+                             "ssi1": "SSI-1", "volumen_hm3": "Volumen (hm³/mes)", "trimestre_pct_de_lo_normal": "Últimos 3 meses (% normal)",
+                             "referencia": "Referencia"})
+    t["Último mes"] = t["Último mes"].str[:7] + np.where(rios["historica"], " (serie histórica)", "")
+    ui.tabla(Tabla(t[["Río (estación)", "Abastece", "Último mes", "Caudal (m³/s)", "Normal (m³/s)", "% de lo normal", "Condición", "SSI-1",
+                      "Volumen (hm³/mes)", "Últimos 3 meses (% normal)", "Referencia"]],
+                   "Disponibilidad hídrica superficial por río", "m³/s, hm³/mes, %, SSI adimensional", w["fuente"],
+                   f"{int((act['percentil'] <= 20).sum())} de {len(act)} ríos con datos recientes en caudal bajo (≤ percentil 20).",
+                   limitaciones="Oferta del río en la estación de aforo; no incluye reservorios, aguas subterráneas ni demanda."), "dash_agua")
+    sel = st.selectbox("Río para la serie", list(w["series"]), format_func=lambda c: rios.set_index("estacion").loc[c, "rio"], key="dash_rio")
+    ui.figura(F.flow_vs_normal(pd.DataFrame(w["series"][sel]), rios.set_index("estacion").loc[sel, "rio"], w["fuente"]), "dash_caudal")
+    st.caption(f"ℹ️ {w['pronostico']}")
 
 
 def render() -> None:
@@ -67,6 +101,7 @@ def render() -> None:
     tr = pd.DataFrame(d["tendencia_sequia"])
     tr = tr[(tr["anio"] >= yr[0]) & (tr["anio"] <= yr[1])]
     ui.figura(F.trend_line(tr, "anio", "pct", "Porcentaje anual de meses-punto en sequía", "Año", "Meses en sequía (%)", fuente), "dash_trend")
+    _disponibilidad()
     with st.expander("🌱 Indicadores de sostenibilidad y ODS relacionados"):
         for o in k["ods"]:
             st.markdown(f"- {o}")

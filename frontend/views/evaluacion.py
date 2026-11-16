@@ -16,8 +16,91 @@ def _res(exp_id: int, token: str):
     return api.get(f"/experiments/{exp_id}/results"), pd.DataFrame(api.get(f"/experiments/{exp_id}/predictions", params={"which": "prueba"}))
 
 
+@st.cache_data(ttl=900, show_spinner=False)
+def _results(exp_id: int, token: str):
+    return api.get(f"/experiments/{exp_id}/results")
+
+
 def _fmt_ci(ci):
     return "—" if not ci or ci[0] is None else f"[{ci[0]:.3f}, {ci[1]:.3f}]"
+
+
+TASK_LABEL = {"regresion": "Regresión del SPI-3", "clasificacion": "Clasificación del riesgo de sequía"}
+METRIC_LABEL = {"rmse": "RMSE (menor es mejor)", "average_precision": "Precisión promedio (mayor es mejor)",
+                "auc_roc": "ROC-AUC (mayor es mejor)", "mae": "MAE (menor es mejor)"}
+LOWER_IS_BETTER = {"rmse", "mae", "brier", "ece"}
+
+
+def _exp_label(e: dict) -> str:
+    tag = " · ⚠ SINTÉTICO" if e.get("sintetico") else (" · 🟢 en producción" if e.get("en_produccion") else "")
+    ds = f" · {e['dataset_nombre']}" if e.get("dataset_nombre") else ""
+    return f"{e['id']} – {TASK_LABEL.get(e['task'], e['task'])}, h={e['horizon']}{ds}{tag}"
+
+
+def latest_real(exps: list[dict]) -> dict[tuple[str, int], dict]:
+    """Por (tarea, horizonte): el experimento cuyo ganador está EN PRODUCCIÓN (el que usa la app); si no hay, el
+    finalizado más reciente. Nunca experimentos con datos sintéticos."""
+    out: dict[tuple[str, int], dict] = {}
+    real = [e for e in exps if e.get("status") == "FINALIZADO" and not e.get("sintetico")]
+    for e in sorted(real, key=lambda e: e["id"], reverse=True):
+        if e.get("en_produccion"):
+            out[(e["task"], e["horizon"])] = e
+    for e in sorted(real, key=lambda e: e["id"], reverse=True):
+        out.setdefault((e["task"], e["horizon"]), e)
+    return dict(sorted(out.items(), key=lambda kv: (kv[0][0] != "regresion", kv[0][1])))
+
+
+def winners_table(res: dict) -> pd.DataFrame:
+    """Una fila por modelo: CV, prueba e IC95 de la métrica principal; marca el ganador y el mejor en prueba."""
+    m = res["metrica_principal"]
+    win = res["seleccion"]["ganador"]
+    rows = [{"Modelo": LABELS.get(k, k), "_k": k, f"{m} CV": r.get("cv_media"), f"{m} prueba": r["prueba_metricas"].get(m),
+             "IC95 prueba": _fmt_ci(r["prueba_ic95"].get(m))} for k, r in res["modelos"].items()]
+    df = pd.DataFrame(rows)
+    best = df[f"{m} prueba"].idxmin() if m in LOWER_IS_BETTER else df[f"{m} prueba"].idxmax()
+    df["Resultado"] = ["🏆 Ganador (selección por CV)" if k == win else "" for k in df["_k"]]
+    df.loc[best, "Resultado"] = (df.loc[best, "Resultado"] + " · " if df.loc[best, "Resultado"] else "") + "⭐ Mejor en prueba"
+    return df.drop(columns=["_k"]).round(4)
+
+
+def render_summary(exps: list[dict]) -> None:
+    """Panel destacado: mejor algoritmo por tarea y horizonte con los datos reales."""
+    groups = latest_real(exps)
+    st.subheader("🏆 Modelos en uso por tarea")
+    st.caption("Algoritmo ganador de cada tarea y horizonte que la aplicación usa hoy para pronosticar (en producción), con datos reales.")
+    if not groups:
+        st.info("No hay experimentos finalizados con datos reales.")
+        return
+    cols = st.columns(len(groups))
+    loaded = {}
+    for col, ((task, h), e) in zip(cols, groups.items()):
+        try:
+            res = loaded[e["id"]] = _results(e["id"], st.session_state.token)
+        except api.ApiError:
+            col.warning(f"Experimento {e['id']}: resultados no disponibles")
+            continue
+        m, win = res["metrica_principal"], res["seleccion"]["ganador"]
+        val = res["modelos"][win]["prueba_metricas"].get(m)
+        estado = "🟢 en producción" if e.get("en_produccion") else "🟡 candidato (no publicado)"
+        col.metric(f"{TASK_LABEL[task]} · h={h} mes(es)", LABELS.get(win, win),
+                   help=f"Experimento {e['id']} ({e.get('dataset_nombre') or 'dataset ' + str(e['dataset_version_id'])}). "
+                        f"Ganador elegido por validación cruzada multicriterio; la prueba independiente sólo informa.")
+        col.caption((f"{m} en prueba: **{val:.3f}** · " if val is not None else "") + f"experimento {e['id']} · {estado}")
+    with st.expander("Ver la comparación de los 5 algoritmos en cada tarea", expanded=True):
+        for (task, h), e in groups.items():
+            res = loaded.get(e["id"])
+            if not res:
+                continue
+            m = res["metrica_principal"]
+            src = f"Experimento {e['id']} – {e.get('dataset_nombre') or 'dataset ' + str(e['dataset_version_id'])}"
+            ui.tabla(Tabla(winners_table(res), f"{TASK_LABEL[task]}, horizonte {h} mes(es)", METRIC_LABEL.get(m, m), src,
+                           f"Ganador: {res['seleccion']['etiqueta_ganador']}. 🏆 = elegido por validación cruzada (criterio de la "
+                           f"plataforma); ⭐ = mejor valor en la prueba independiente {res['datos']['periodo_prueba'][0][:4]}–"
+                           f"{res['datos']['periodo_prueba'][1][:4]}. Pueden no coincidir: la prueba no se usa para elegir.",
+                           limitaciones="Se muestra el experimento cuyo ganador está en producción; los demás (incluidos los "
+                                        "candidatos reentrenados) siguen disponibles en el selector inferior."),
+                     f"ev_sum_{task}_{h}")
+    st.divider()
 
 
 def render() -> None:
@@ -25,6 +108,19 @@ def render() -> None:
     ui.header("🧪 Evaluación y explicabilidad", "Matriz comparativa, pruebas estadísticas, selección, robustez, SHAP/LIME y análisis de errores",
               "**Cómo leer:** la selección se basa sólo en validación cruzada temporal; la prueba independiente se usa para informar "
               "el desempeño final. Diferencie asociación (correlación), contribución predictiva (SHAP) y causalidad (no evaluada).")
+    if api.can("anidado:ver"):
+        kinds = ["holdout", "anidada"] + ([] if st.session_state.get("invitado") else ["sensibilidad"])
+        kind = st.radio("Tipo de evaluación", kinds, horizontal=True, key="ev_kind",
+                        format_func={"holdout": "Experimentos (CV temporal + prueba independiente)", "anidada": "Ejecuciones anidadas 5×3 (Fase 3)",
+                                     "sensibilidad": "Sensibilidad a la fuente de datos"}.get)
+        if kind == "anidada":
+            from frontend.views import evaluacion_anidada
+            evaluacion_anidada.render()
+            return
+        if kind == "sensibilidad":
+            from frontend.views import sensibilidad_fuentes
+            sensibilidad_fuentes.render()
+            return
     try:
         exps = [e for e in api.get("/experiments") if e["status"] == "FINALIZADO"]
     except api.ApiError as e:
@@ -33,7 +129,12 @@ def render() -> None:
     if not exps:
         st.info("No hay experimentos finalizados.")
         return
-    exp = st.selectbox("Experimento", exps, format_func=lambda e: f"{e['id']} – {e['name']} ({e['task']}, h={e['horizon']})")
+    render_summary(exps)
+    st.subheader("Detalle de un experimento")
+    default = next((i for i, e in enumerate(exps) if e.get("en_produccion")), next((i for i, e in enumerate(exps) if not e.get("sintetico")), 0))
+    exp = st.selectbox("Experimento", exps, index=default, format_func=_exp_label)
+    if exp.get("sintetico"):
+        st.warning("⚠ Este experimento usa datos **SINTÉTICOS**: sirve para probar la plataforma, no es un resultado real.")
     res, test = _res(exp["id"], st.session_state.token)
     for c in ("date", "target_date"):
         test[c] = pd.to_datetime(test[c])

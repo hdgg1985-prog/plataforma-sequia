@@ -28,6 +28,12 @@ SOURCES = {
     "NASA_POWER": {"name": "NASA POWER + NOAA ONI", "institution": "NASA Langley Research Center; NOAA Climate Prediction Center",
                    "url": "https://power.larc.nasa.gov/", "license": "Datos abiertos NASA (cita requerida); ONI dominio público",
                    "kind": "PUBLICO", "description": "Precipitación corregida, temperatura, humedad, viento y radiación mensuales por celda de grilla; índice ONI."},
+    "CHIRPS_ERA5": {"name": "CHIRPS v2.0 + ERA5 + NOAA ONI", "institution": "Climate Hazards Center (UCSB); ECMWF/Copernicus C3S vía Open-Meteo; NOAA CPC",
+                    "url": "https://www.chc.ucsb.edu/data/chirps", "license": "CC BY 4.0 (CHIRPS, ERA5/Open-Meteo); ONI dominio público",
+                    "kind": "PUBLICO", "description": "Precipitación mensual CHIRPS 0,05° (satélite + pluviómetros); temperatura, humedad, viento, radiación y ET0 de ERA5 0,25°; ONI."},
+    "ERA5": {"name": "ERA5 (Open-Meteo) + NOAA ONI", "institution": "ECMWF/Copernicus C3S vía Open-Meteo; NOAA CPC",
+             "url": "https://open-meteo.com/en/docs/historical-weather-api", "license": "CC BY 4.0; ONI dominio público",
+             "kind": "PUBLICO", "description": "Todas las variables de ERA5 0,25° agregadas de diario a mensual; ONI. Para análisis de sensibilidad."},
     "USUARIO": {"name": "Archivo cargado por el usuario", "institution": "Usuario de la plataforma", "url": None,
                 "license": "Según el proveedor del archivo", "kind": "USUARIO", "description": "CSV/Excel con el esquema canónico."},
     "SENAMHI": {"name": "SENAMHI – Datos hidrometeorológicos de estaciones", "institution": "Servicio Nacional de Meteorología e Hidrología del Perú",
@@ -131,6 +137,14 @@ def set_active(db: Session, dataset_id: int, commit: bool = True) -> None:
     db.execute(update(Dataset).where(Dataset.id == dataset_id).values(is_active=True))
     if commit:
         db.commit()
+
+
+SYNTHETIC_BLOCKED = "Los datos semilla SINTÉTICOS están deshabilitados: la plataforma opera sólo con datos reales (ALLOW_SYNTHETIC=0)"
+
+
+def synthetic_allowed() -> bool:
+    from backend.core.config import get_settings
+    return get_settings().allow_synthetic
 
 
 def active_version(db: Session) -> DatasetVersion | None:

@@ -12,7 +12,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from sqlalchemy import text
 
-from backend.api import auth, data, images, ml, nested, system, users
+from backend.api import auth, data, images, inference, ml, nested, reports_v2, system, users, vision
 from backend.audit import service as audit
 from backend.core.config import get_settings
 from backend.core.database import get_engine
@@ -70,14 +70,14 @@ app = FastAPI(title=settings.app_name, version=settings.app_version, default_res
 app.add_middleware(CORSMiddleware, allow_origins=settings.cors_origins, allow_methods=["*"], allow_headers=["*"], allow_credentials=False)
 
 PREFIX = "/api/v1"
-for r in (auth.router, users.router, data.router, ml.router, system.router, images.router, nested.router):
+for r in (auth.router, users.router, data.router, ml.router, system.router, images.router, nested.router, vision.router, reports_v2.router, inference.router):
     app.include_router(r, prefix=PREFIX)
 
 MODULE_BY_PATH = {"auth": "auth", "users": "usuarios", "roles": "roles", "permissions": "roles", "audit": "auditoria",
                   "datasets": "datos", "stations": "datos", "data-dictionary": "datos", "eda": "eda", "eda-active": "eda",
                   "experiments": "modelos", "models": "modelos", "deployments": "monitoreo", "predictions": "prediccion",
                   "predictions-export": "prediccion", "monitoring": "monitoreo", "dashboard": "dashboard", "reports": "reportes",
-                  "admin": "admin", "notifications": "admin", "jobs": "admin", "health": "sistema", "images": "imagenes", "nested": "anidado"}
+                  "admin": "admin", "notifications": "admin", "jobs": "admin", "health": "sistema", "images": "imagenes", "nested": "anidado", "vision": "imagenes", "inference": "prediccion"}
 
 
 @app.middleware("http")

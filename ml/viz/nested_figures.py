@@ -50,9 +50,12 @@ def optuna_history(res: dict, model: str, fuente: str, direction: str) -> Figura
     fig = go.Figure()
     rec = res["modelos"][model]
     for k, f in enumerate(rec["pliegues"]):
-        v = [t["valor"] for t in f["ensayos"]]
+        comp = [t for t in f["ensayos"] if t.get("estado", "COMPLETE") == "COMPLETE" and t.get("valor") is not None]
+        if not comp:
+            continue
+        v = [t["valor"] for t in comp]
         best = np.maximum.accumulate(v) if direction == "maximize" else np.minimum.accumulate(v)
-        x = list(range(1, len(v) + 1))
+        x = [t["ensayo"] for t in comp]                       # sólo trials completos (podados/fallidos no cuentan)
         c = OKABE_ITO[k % 10]
         fig.add_trace(go.Scatter(x=x, y=v, mode="markers", marker=dict(color=c, size=6), name=f"Externo {f['pliegue']} – ensayo", legendgroup=str(k)))
         fig.add_trace(go.Scatter(x=x, y=best, mode="lines", line=dict(color=c, width=2), name=f"Externo {f['pliegue']} – mejor acumulado", legendgroup=str(k)))

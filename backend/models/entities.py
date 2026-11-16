@@ -405,6 +405,144 @@ class NestedRun(Base):
     )
 
 
+class NestedEvaluation(Base):
+    """Registro de una evaluación (Fase 3) ligado a la ejecución anidada; no modifica la ejecución."""
+
+    __tablename__ = "nested_evaluations"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    run_id: Mapped[str] = mapped_column(String(36), ForeignKey("nested_runs.run_id"), index=True)
+    dataset_sha256: Mapped[str | None] = mapped_column(String(64))
+    config: Mapped[dict] = mapped_column(JSONType, default=dict)
+    config_key: Mapped[str] = mapped_column(String(64), index=True)
+    results: Mapped[dict] = mapped_column(JSONType, default=dict)
+    statistical_methods: Mapped[str | None] = mapped_column(Text)
+    exploratory: Mapped[bool] = mapped_column(Boolean, default=False)
+    is_synthetic: Mapped[bool] = mapped_column(Boolean, default=False)
+    versions: Mapped[dict] = mapped_column(JSONType, default=dict)
+    user_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+# --------------------------------------------------------------------------- visión (rama opcional)
+class VisionModel(Base):
+    """Checkpoint de visión registrado por el servidor (state_dict firmado; arquitectura definida en código)."""
+
+    __tablename__ = "vision_models"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    name: Mapped[str] = mapped_column(String(160), unique=True)
+    arch: Mapped[str] = mapped_column(String(40))
+    task: Mapped[str] = mapped_column(String(20), default="clasificacion")
+    classes: Mapped[list] = mapped_column(JSONType, default=list)
+    transform: Mapped[dict] = mapped_column(JSONType, default=dict)
+    extra: Mapped[dict] = mapped_column(JSONType, default=dict)
+    file_path: Mapped[str] = mapped_column(String(300))
+    sha256: Mapped[str] = mapped_column(String(64))
+    provenance: Mapped[dict] = mapped_column(JSONType, default=dict)
+    is_synthetic: Mapped[bool] = mapped_column(Boolean, default=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class ImageExplanation(Base):
+    __tablename__ = "image_explanations"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    explanation_id: Mapped[str] = mapped_column(String(64), index=True)
+    run_id: Mapped[str] = mapped_column(String(64))
+    image_uid: Mapped[str] = mapped_column(String(36), index=True)
+    model_id: Mapped[int] = mapped_column(ForeignKey("vision_models.id"))
+    method: Mapped[str] = mapped_column(String(20))
+    target: Mapped[int] = mapped_column(Integer)
+    layer: Mapped[str | None] = mapped_column(String(120))
+    status: Mapped[str] = mapped_column(String(20))
+    meta: Mapped[dict] = mapped_column(JSONType, default=dict)
+    user_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class ReferenceMask(Base):
+    """Máscara de REFERENCIA (ground truth) suministrada por una fuente independiente."""
+
+    __tablename__ = "reference_masks"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    image_uid: Mapped[str] = mapped_column(String(36), index=True)
+    file_path: Mapped[str] = mapped_column(String(300))
+    sha256: Mapped[str] = mapped_column(String(64))
+    source: Mapped[str] = mapped_column(String(300))
+    license: Mapped[str | None] = mapped_column(String(200))
+    classes: Mapped[dict] = mapped_column(JSONType, default=dict)
+    created_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+# --------------------------------------------------------------------------- inferencia individual (Fase 6)
+class ModelRelease(Base):
+    """Versión de modelo registrada para inferencia (nunca se usa «el último» automáticamente)."""
+
+    __tablename__ = "model_releases"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    code: Mapped[str] = mapped_column(String(40), unique=True, index=True)
+    model_version_id: Mapped[int] = mapped_column(ForeignKey("model_versions.id"))
+    task: Mapped[str] = mapped_column(String(20))
+    target: Mapped[str] = mapped_column(String(40))
+    horizon: Mapped[int] = mapped_column(Integer)
+    status: Mapped[str] = mapped_column(String(20), default="experimental", index=True)
+    artifact_sha256: Mapped[str] = mapped_column(String(64))
+    signature: Mapped[str] = mapped_column(String(64))
+    dataset_version_id: Mapped[int] = mapped_column(Integer)
+    dataset_sha256: Mapped[str] = mapped_column(String(64))
+    is_synthetic: Mapped[bool] = mapped_column(Boolean, default=False)
+    trained_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    certification: Mapped[dict] = mapped_column(JSONType, default=dict)
+    notes: Mapped[str | None] = mapped_column(Text)
+    approved_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
+    approved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    __table_args__ = (CheckConstraint("status IN ('aprobado','experimental','obsoleto')", name="ck_release_status"),)
+
+
+class SeverityRule(Base):
+    """Regla de severidad versionada (categoría de visualización con fuente documentada; no es aviso oficial)."""
+
+    __tablename__ = "severity_rules"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    rule_set: Mapped[str] = mapped_column(String(60), index=True)
+    rule_id: Mapped[str] = mapped_column(String(60))
+    version: Mapped[str] = mapped_column(String(20))
+    task: Mapped[str] = mapped_column(String(20))
+    variable: Mapped[str] = mapped_column(String(60))
+    operator: Mapped[str] = mapped_column(String(4))
+    threshold: Mapped[float] = mapped_column(Float)
+    category: Mapped[str] = mapped_column(String(40))
+    rank: Mapped[int] = mapped_column(Integer)
+    unit: Mapped[str] = mapped_column(String(30))
+    scope: Mapped[dict] = mapped_column(JSONType, default=dict)
+    source: Mapped[str] = mapped_column(Text)
+    responsible: Mapped[str] = mapped_column(String(160))
+    approved_at: Mapped[date | None] = mapped_column(Date)
+    valid_from: Mapped[date | None] = mapped_column(Date)
+    valid_to: Mapped[date | None] = mapped_column(Date)
+    warnings: Mapped[str | None] = mapped_column(Text)
+    __table_args__ = (UniqueConstraint("rule_set", "rule_id", "version", name="uq_rule_version"),
+                      CheckConstraint("operator IN ('<=','<','>=','>')", name="ck_rule_op"))
+
+
+class InferenceRecord(Base):
+    __tablename__ = "inference_records"
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    inference_id: Mapped[str] = mapped_column(String(36), unique=True, index=True)
+    user_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
+    roles: Mapped[str | None] = mapped_column(String(200))
+    release_id: Mapped[int] = mapped_column(ForeignKey("model_releases.id"))
+    task: Mapped[str] = mapped_column(String(20))
+    target: Mapped[str] = mapped_column(String(40))
+    horizon: Mapped[int] = mapped_column(Integer)
+    station: Mapped[str] = mapped_column(String(20))
+    ref_date: Mapped[date] = mapped_column(Date)
+    input_hash: Mapped[str] = mapped_column(String(64))
+    status: Mapped[str] = mapped_column(String(20))
+    record: Mapped[dict] = mapped_column(JSONType, default=dict)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), index=True)
+
+
 # --------------------------------------------------------------------------- ML
 class Experiment(Base):
     __tablename__ = "experiments"

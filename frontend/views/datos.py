@@ -33,7 +33,14 @@ def render() -> None:
         t1, t2, t3 = st.tabs(["Datos semilla", "Dataset público (NASA POWER + ONI)", "Cargar archivo CSV/Excel"])
         with t1:
             st.write("Genera 44 años de datos mensuales **sintéticos** reproducibles (semilla fija) para 10 puntos.")
-            if st.button("Cargar datos semilla"):
+            try:
+                seed = api.get("/datasets/seed/status")
+            except api.ApiError:
+                seed = {"habilitado": False, "mensaje": "Estado de los datos semilla no disponible"}
+            if not seed.get("habilitado"):
+                st.info("🔒 **Visible sólo como referencia.** La plataforma opera únicamente con datos reales: los datos semilla "
+                        "sintéticos no se pueden cargar, entrenar ni publicar (se habilitan sólo para pruebas con `ALLOW_SYNTHETIC=1`).")
+            if st.button("Cargar datos semilla", disabled=not seed.get("habilitado")):
                 try:
                     r = api.post("/datasets/seed")
                     st.success(f"Versión {r['version_id']} registrada con {r['n_rows']} filas")
@@ -86,7 +93,9 @@ def render() -> None:
         return
     st.subheader("Versiones, calidad y procedencia")
     sel = st.selectbox("Dataset", dss, format_func=lambda d: f"{d['id']} – {d['name']}")
-    if api.can("datos:editar") and not sel["is_active"] and st.button("Activar este dataset"):
+    if sel["is_synthetic"] and not sel.get("ejecutable", True):
+        st.warning("⚠ Dataset **SINTÉTICO**: se muestra como referencia, pero no puede activarse, entrenarse ni usarse para pronosticar.")
+    if api.can("datos:editar") and not sel["is_active"] and sel.get("ejecutable", True) and st.button("Activar este dataset"):
         try:
             api.post(f"/datasets/{sel['id']}/activate")
             st.success("Activado")

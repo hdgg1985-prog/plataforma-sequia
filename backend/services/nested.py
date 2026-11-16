@@ -41,7 +41,11 @@ def runs_dir() -> Path:
 def config_hash(cfg: dict) -> str:
     keys = ("source", "dataset_id", "dataset_sha256", "task", "target", "horizon", "models", "trials", "seed", "primary_metric",
             "threshold_rule", "recall_min")
-    return hashlib.sha256(json.dumps({k: cfg.get(k) for k in keys}, sort_keys=True, default=str).encode()).hexdigest()
+    opt = ("sampler", "pruner", "pruner_min_trials", "pruner_warmup", "space_overrides")   # Fase 7: sólo si difieren del valor por defecto
+    d = {k: cfg.get(k) for k in keys}
+    defaults = {"sampler": "tpe", "pruner": "none", "pruner_min_trials": 5, "pruner_warmup": 0, "space_overrides": None}
+    d.update({k: cfg.get(k) for k in opt if cfg.get(k, defaults[k]) != defaults[k]})
+    return hashlib.sha256(json.dumps(d, sort_keys=True, default=str).encode()).hexdigest()
 
 
 def _args(run: NestedRun) -> list[str]:
@@ -54,6 +58,16 @@ def _args(run: NestedRun) -> list[str]:
          "--out-dir", str(runs_dir())]
     if c.get("time_budget_min"):
         a += ["--time-budget-min", str(c["time_budget_min"])]
+    a += ["--sampler", c.get("sampler", "tpe"), "--pruner", c.get("pruner", "none"), "--pruner-min-trials", str(int(c.get("pruner_min_trials", 5))),
+          "--pruner-warmup", str(int(c.get("pruner_warmup", 0)))]
+    if c.get("space_overrides"):
+        a += ["--space-overrides", json.dumps(c["space_overrides"], separators=(",", ":"))]
+    if c.get("persist_studies"):
+        a.append("--persist-studies")
+    if c.get("resume"):
+        a.append("--resume")
+    if c.get("study_tag"):
+        a += ["--study-tag", str(c["study_tag"])]
     return a
 
 
@@ -187,12 +201,24 @@ def read_events(run_id: str, limit: int | None = None) -> list[dict]:
     return out[-limit:] if limit else out
 
 
-def progress(run_id: str) -> dict:
+def progress(run_id: str, active: bool = False) -> dict:
+    """Progreso desde events.jsonl. Mientras la ejecución está en cola o corriendo NO se exponen métricas de outer_val
+    (ni siquiera si un evento antiguo las trae), para no inducir selección manual con datos de evaluación."""
     ev = read_events(run_id)
     last = next((e for e in reversed(ev) if e.get("tipo") == "progreso"), None)
     done = [e for e in ev if e.get("tipo") == "externo_fin"]
+    if active:
+        done = [{k: v for k, v in e.items() if k != "metricas"} for e in done]
     best = [e for e in ev if e.get("tipo") == "mejores_parametros"]
     warns = [e["mensaje"] for e in ev if e.get("tipo") == "aviso"]
     plan = next((e for e in ev if e.get("tipo") == "plan"), None)
+    trials = {}
+    for e in ev:
+        if e.get("event") == "trial_finished":
+            trials[(e.get("modelo"), e.get("externo"), e.get("trial"))] = e.get("estado")
+    counts = {s: sum(1 for v in trials.values() if v == s) for s in ("COMPLETE", "PRUNED", "FAIL")}
+    running = sum(1 for e in ev if e.get("event") == "trial_started") - len(trials)
+    counts["RUNNING"] = max(0, running)
     return {"ultimo": last, "pliegues_concluidos": done, "mejores_parametros": best[-1] if best else None, "avisos": warns,
-            "plan": plan, "n_eventos": len(ev)}
+            "plan": plan, "n_eventos": len(ev), "estados_trials": counts,
+            "nota_metricas_externas": "Métricas de outer_val ocultas hasta que finalice toda la ejecución." if active else None}

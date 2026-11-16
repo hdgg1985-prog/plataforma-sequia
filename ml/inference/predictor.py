@@ -41,6 +41,9 @@ def load_bundle(path: str, expected_sha: str) -> dict:
 
 
 def alert_level(task: str, value: float, threshold: float | None = None) -> str:
+    """Categoría de apoyo (no aviso oficial) con reglas DOCUMENTADAS únicamente:
+    regresión: categorías SPI de McKee et al. (1993) / OMM-N.º 1090 (≤ −1 moderada, ≤ −1,5 severa, ≤ −2 extrema);
+    clasificación: score ≥ umbral registrado en el artefacto (elegido con predicciones OOF). Sin umbral no se clasifica."""
     if task == "regresion":
         if value <= -2:
             return "ALERTA EXTREMA"
@@ -48,17 +51,10 @@ def alert_level(task: str, value: float, threshold: float | None = None) -> str:
             return "ALERTA SEVERA"
         if value <= -1:
             return "ALERTA MODERADA"
-        if value <= -0.5:
-            return "VIGILANCIA"
         return "NORMAL"
-    thr = threshold or 0.5
-    if value >= max(thr, 0.7):
-        return "ALERTA SEVERA"
-    if value >= thr:
-        return "ALERTA MODERADA"
-    if value >= 0.6 * thr:
-        return "VIGILANCIA"
-    return "NORMAL"
+    if threshold is None:
+        return "SIN UMBRAL"
+    return "ALERTA UMBRAL" if value >= threshold else "NORMAL"
 
 
 def build_rows(bundle: dict, obs: pd.DataFrame, requests: list[tuple[str, pd.Timestamp]]) -> pd.DataFrame:

@@ -59,7 +59,10 @@ def launch_experiment(db: Session, *, user: User, task: str, horizon: int, datas
     s = get_settings()
     dv = db.get(DatasetVersion, dataset_version_id) if dataset_version_id else active_version(db)
     if dv is None:
-        raise HTTPException(400, "No hay dataset activo: cargue datos semilla o el dataset público")
+        raise HTTPException(400, "No hay dataset activo: importe un dataset real")
+    from backend.services.datasets import SYNTHETIC_BLOCKED, synthetic_allowed
+    if dv.dataset.is_synthetic and not synthetic_allowed():
+        raise HTTPException(409, SYNTHETIC_BLOCKED)
     running = db.execute(select(func.count()).select_from(Experiment).where(Experiment.status.in_(["PENDIENTE", "EJECUTANDO"]))).scalar()
     if running:
         raise HTTPException(409, "Ya hay un entrenamiento en curso; espere a que finalice")
@@ -173,12 +176,21 @@ def _deploy(db: Session, mv: ModelVersion, prev: ModelVersion | None, action: st
     db.flush()
 
 
+def _check_real(db: Session, mv: ModelVersion) -> None:
+    """Impide poner en producción un modelo entrenado con datos SINTÉTICOS (salvo ALLOW_SYNTHETIC=1)."""
+    from backend.services.datasets import SYNTHETIC_BLOCKED, synthetic_allowed
+    exp = db.get(Experiment, mv.experiment_id)
+    if exp is not None and db.get(DatasetVersion, exp.dataset_version_id).dataset.is_synthetic and not synthetic_allowed():
+        raise HTTPException(409, SYNTHETIC_BLOCKED)
+
+
 def promote(db: Session, mv_id: int, user: User, reason: str | None) -> ModelVersion:
     mv = db.get(ModelVersion, mv_id)
     if mv is None:
         raise HTTPException(404, "Versión de modelo no encontrada")
     if mv.stage == "produccion":
         raise HTTPException(409, "La versión ya está en producción")
+    _check_real(db, mv)
     prev = production_version(db, mv.model.task, mv.model.horizon)
     _deploy(db, mv, prev, "promover", reason, user.id)
     db.commit()
@@ -193,6 +205,7 @@ def rollback(db: Session, task: str, horizon: int, user: User, reason: str | Non
     if last is None or last.previous_version_id is None:
         raise HTTPException(409, "No existe una versión anterior a la cual revertir")
     prev = db.get(ModelVersion, last.previous_version_id)
+    _check_real(db, prev)
     _deploy(db, prev, cur, "revertir", reason, user.id)
     db.commit()
     return prev

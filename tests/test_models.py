@@ -72,6 +72,7 @@ def test_global_explanations_work_for_hybrid_classifiers(data, hybrid):
 
 def test_alert_levels():
     assert alert_level("regresion", -2.3) == "ALERTA EXTREMA"
-    assert alert_level("regresion", -0.7) == "VIGILANCIA"
-    assert alert_level("clasificacion", 0.9, 0.4) == "ALERTA SEVERA"
+    assert alert_level("regresion", -0.7) == "NORMAL"                 # sin categoría documentada por encima de −1 (McKee/OMM)
+    assert alert_level("clasificacion", 0.9, 0.4) == "ALERTA UMBRAL"  # sólo score ≥ umbral registrado; sin niveles inventados
     assert alert_level("clasificacion", 0.1, 0.4) == "NORMAL"
+    assert alert_level("clasificacion", 0.9, None) == "SIN UMBRAL"

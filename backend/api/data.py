@@ -57,11 +57,23 @@ def dictionary(p: Principal = Depends(require("datos:ver"))):
 
 @router.get("/datasets")
 def list_datasets(p: Principal = Depends(require("datos:ver")), db: Session = Depends(get_db)):
-    return [_ds_out(d) for d in db.execute(select(Dataset).order_by(Dataset.id)).scalars()]
+    from backend.services.datasets import synthetic_allowed
+    ok = synthetic_allowed()
+    return [_ds_out(d) | {"ejecutable": ok or not d.is_synthetic} for d in db.execute(select(Dataset).order_by(Dataset.id)).scalars()]
+
+
+@router.get("/datasets/seed/status")
+def seed_status(p: Principal = Depends(require("datos:ver"))):
+    """Los datos semilla SINTÉTICOS se muestran pero sólo se pueden cargar o usar con ALLOW_SYNTHETIC=1 (pruebas)."""
+    from backend.services.datasets import SYNTHETIC_BLOCKED, synthetic_allowed
+    return {"habilitado": synthetic_allowed(), "mensaje": None if synthetic_allowed() else SYNTHETIC_BLOCKED}
 
 
 @router.post("/datasets/seed", status_code=201)
 def load_seed(request: Request, activate: bool = True, p: Principal = Depends(require("datos:crear")), db: Session = Depends(get_db)):
+    from backend.services.datasets import SYNTHETIC_BLOCKED, synthetic_allowed
+    if not synthetic_allowed():
+        raise HTTPException(403, SYNTHETIC_BLOCKED)
     df = generate(seed=get_settings().random_seed)
     dv = svc.register_version(db, dataset_name="Semilla sintética La Libertad", df_raw=df, source_code="SEMILLA", user_id=p.user.id,
                               provenance={"generador": "ml.data.synthetic.generate", "semilla": get_settings().random_seed,
@@ -155,8 +167,11 @@ async def validate_only(file: UploadFile = File(...), p: Principal = Depends(req
 
 @router.post("/datasets/{dataset_id}/activate")
 def activate(dataset_id: int, request: Request, p: Principal = Depends(require("datos:editar")), db: Session = Depends(get_db)):
-    if db.get(Dataset, dataset_id) is None:
+    d = db.get(Dataset, dataset_id)
+    if d is None:
         raise HTTPException(404, "Dataset no encontrado")
+    if d.is_synthetic and not svc.synthetic_allowed():
+        raise HTTPException(409, svc.SYNTHETIC_BLOCKED)
     svc.set_active(db, dataset_id)
     audit.record(module="datos", operation="activar_dataset", user=p.user, correlation_id=_cid(request), input_summary={"dataset_id": dataset_id})
     return {"mensaje": "Dataset activado"}

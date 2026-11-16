@@ -15,7 +15,7 @@ if str(ROOT) not in sys.path:
 
 from frontend.components import api  # noqa: E402
 from frontend.views import (admin, auditoria, dashboard, datos, eda, entrenamiento, entrenamiento_anidado, evaluacion,  # noqa: E402
-                            imagenes, monitoreo, perfil, prediccion, reportes, usuarios)
+                            explicabilidad_imagenes, imagenes, monitoreo, perfil, prediccion, reportes, usuarios)
 
 st.set_page_config(page_title="IA Sequía La Libertad", page_icon="💧", layout="wide", initial_sidebar_state="expanded")
 
@@ -94,6 +94,7 @@ def main() -> None:
             pages["Datos"].append(st.Page(datos.render, title="Gestión de datos", icon="🗂️", url_path="datos"))
         if api.can("imagenes:ver"):
             pages["Datos"].append(st.Page(imagenes.render, title="Datos e imágenes", icon="🖼️", url_path="imagenes"))
+            pages["Datos"].append(st.Page(explicabilidad_imagenes.render, title="Explicabilidad de imágenes", icon="🔬", url_path="explicabilidad-imagenes"))
         if api.can("eda:ver"):
             pages["Datos"].append(st.Page(eda.render, title="Análisis exploratorio", icon="🔎", url_path="eda"))
     ia = []

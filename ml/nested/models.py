@@ -69,7 +69,13 @@ LABELS = {"logreg": "Regresión logística", "random_forest": "Random Forest", "
 MODELS = {t: list(v) for t, v in SPACES_DOC.items()}
 
 
-def suggest(trial, name: str, task: str) -> dict:
+def suggest(trial, name: str, task: str, overrides: dict | None = None) -> dict:
+    """Sugiere desde el espacio declarativo (ml.nested.spaces); ``overrides`` sólo puede estrechar rangos."""
+    from ml.nested import spaces as SP
+    return SP.to_model_params(SP.suggest_from(trial, SP.spec(task, name, overrides)))
+
+
+def _suggest_legacy(trial, name: str, task: str) -> dict:
     s = trial
     if name == "logreg":
         return {"C": s.suggest_float("C", 1e-4, 1e3, log=True), "class_weight": s.suggest_categorical("class_weight", ["none", "balanced"])}

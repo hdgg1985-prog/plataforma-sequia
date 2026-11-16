@@ -14,6 +14,7 @@ import pytest
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 os.environ.setdefault("MLFLOW_DISABLE_AGENT_HINT", "1")
+os.environ["ALLOW_SYNTHETIC"] = "1"      # las pruebas usan datos semilla sintéticos en la BD de prueba
 
 from backend.core.config import _load_dotenv  # noqa: E402
 
@@ -51,6 +52,9 @@ def database():
     import init_db
     import pg_local
     pg_local.createdb()
+    store = ROOT / "artifacts" / "_pruebas" / "optuna" / "estudios.db"     # estudios Optuna de la BD de prueba anterior
+    if store.exists():
+        store.unlink()
     init_db.migrate()
     init_db.seed_reference()
     init_db.seed_admin()

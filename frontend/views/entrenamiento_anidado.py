@@ -105,11 +105,33 @@ def _configure(opts: dict, dss: dict) -> None:
     else:
         sel = c2.multiselect("Modelos a comparar (mismas 5 particiones)", [m["id"] for m in models], default=[m["id"] for m in models], key=f"nx_ms_{task}",
                              format_func={m["id"]: m["etiqueta"] for m in models}.get)
-    with st.expander("Espacios de búsqueda de Optuna (documentación)"):
-        for m in models:
-            if m["id"] in sel:
-                st.markdown(f"**{m['etiqueta']}**")
-                st.dataframe(pd.DataFrame(list(m["espacio"].items()), columns=["Hiperparámetro", "Rango"]), hide_index=True, width="stretch")
+    st.markdown("#### Optimización de hiperparámetros (Optuna)")
+    v = opts["validacion"]
+    st.caption(f"Validación bloqueada en modo científico: {v['externos']} pliegues externos × {v['internos']} internos (temporal, con purga). "
+               f"Dirección: {opts['direccion'][task]} la métrica primaria. Optuna sólo ve los pliegues INTERNOS; outer_val se evalúa una vez al final.")
+    c1, c2, c3, c4 = st.columns(4)
+    sampler = c1.selectbox("Sampler", list(opts["samplers"]), format_func=opts["samplers"].get, key="nx_sampler")
+    pruner = c2.selectbox("Pruner", list(opts["pruners"]), format_func=opts["pruners"].get, key="nx_pruner")
+    pmin, pwarm = 5, 0
+    if pruner == "median":
+        pmin = c3.number_input("Trials completos antes de podar", 0, 50, 5, key="nx_pmin")
+        pwarm = c4.number_input("Pliegues internos de calentamiento", 0, 2, 0, key="nx_pwarm")
+        st.caption("La poda compara la media acumulada tras cada pliegue interno con la mediana de trials previos; un trial podado nunca puede ser el mejor.")
+    overrides = {}
+    for m in models:
+        if m["id"] not in sel:
+            continue
+        with st.expander(f"Espacio de búsqueda – {m['etiqueta']} (versión {opts['version_espacios'][task][m['id']]}; sólo se puede ESTRECHAR)"):
+            st.dataframe(pd.DataFrame(opts["espacios"][task][m["id"]]), hide_index=True, width="stretch")
+            if sampler == "grid":
+                st.caption(f"Grilla: {opts['grilla_compatible'][task][m['id']]}")
+            if st.toggle("Acotar rangos", key=f"nx_ov_{task}_{m['id']}"):
+                ov = _narrow(task, m["id"], opts["espacios"][task][m["id"]])
+                if ov:
+                    overrides[m["id"]] = ov
+    c1, c2 = st.columns(2)
+    persist = c1.checkbox("Guardar estudios Optuna (SQLite local, nombre reproducible)", value=True, key="nx_persist")
+    resume = c2.checkbox("Reanudar estudios existentes con configuración idéntica", value=False, key="nx_resume", disabled=not persist)
     c1, c2, c3, c4 = st.columns(4)
     metrics = opts["metricas"][task]
     metric = c1.selectbox("Métrica primaria (Optuna)", list(metrics), format_func=metrics.get, key=f"nx_met_{task}")
@@ -129,9 +151,11 @@ def _configure(opts: dict, dss: dict) -> None:
     st.checkbox("Evaluación temporal anidada 5 × 3 (obligatoria para resultados científicos)", value=True, disabled=True, key="nx_5x3")
     fits = len(sel) * 5 * (int(trials) * 3 + (3 if task == "clasificacion" else 0) + 1)
     heavy = any(m in ("stacking_rf_lgbm", "svc", "svr") for m in sel)
-    st.caption(f"Costo estimado: {len(sel)} modelo(s) × 5 externos × (3 internos × {trials} ensayos + reentrenamientos) ≈ **{fits} ajustes**"
-               + (". El stacking (5 ajustes internos por ajuste) y SVM son los más lentos." if heavy else ".")
-               + (" Prueba rápida: el resultado se etiquetará como NO científico." if int(trials) < 5 else ""))
+    st.caption(f"Costo estimado: {len(sel)} modelo(s) × 5 externos × {trials} trials × 3 internos = **{len(sel) * 5 * int(trials) * 3} ajustes de búsqueda** "
+               f"(≈ {fits} con umbrales y reentrenamientos; la poda puede reducirlo)"
+               + (". El stacking (5 ajustes internos por ajuste) y SVM son los más lentos." if heavy else "."))
+    if int(trials) < 5:
+        st.warning("🧪 SMOKE TEST: menos de 5 trials. Comprueba el flujo; el resultado se etiquetará como NO científico.")
     if metric != list(metrics)[0]:
         st.warning(f"Métrica primaria distinta de la predeterminada: los resultados no son comparables con ejecuciones que usaron {list(metrics)[0]}.")
     if st.button("🔎 Verificar datos para 5 × 3", key="nx_check"):
@@ -155,13 +179,40 @@ def _configure(opts: dict, dss: dict) -> None:
     if st.button("▶️ Iniciar entrenamiento anidado", type="primary", disabled=not can_run or not sel, key="nx_go"):
         body = {"source": source, "dataset_id": ds["id"], "task": task, "horizon": int(horizon), "target": target, "models": sel, "primary_metric": metric,
                 "trials": int(trials), "seed": int(seed), "threshold_rule": rule, "recall_min": float(rmin), "n_jobs": int(njobs),
-                "time_budget_min": float(tb) if tb else None, "nested_5x3": True, "repetir": rep}
+                "time_budget_min": float(tb) if tb else None, "nested_5x3": True, "repetir": rep, "sampler": sampler, "pruner": pruner,
+                "pruner_min_trials": int(pmin), "pruner_warmup": int(pwarm), "space_overrides": overrides or None, "persist_studies": bool(persist),
+                "resume": bool(resume and persist)}
         try:
             r = api.post("/nested/runs", json=body)
             st.session_state.nx_run = r["run_id"]
             st.success(f"Ejecución {r['run_id']} {STATE_ICON.get(r['estado'], r['estado'])}. Vea el progreso en «📡 Monitoreo».")
         except api.ApiError as e:
             api.show_error(e)
+
+
+def _narrow(task: str, model: str, rows: list[dict]) -> dict:
+    """Controles para estrechar el espacio aprobado (la API vuelve a validar que no se amplíe)."""
+    from ml.nested.spaces import spec
+    out = {}
+    for p in spec(task, model):
+        k = f"nx_ov_{task}_{model}_{p['name']}"
+        if p["type"] == "cat":
+            ch = st.multiselect(p["name"], p["choices"], default=p["choices"], key=k)
+            if ch and len(ch) < len(p["choices"]):
+                out[p["name"]] = {"choices": ch}
+        else:
+            c1, c2 = st.columns(2)
+            num = float if p["type"] == "float" else int
+            lo = c1.number_input(f"{p['name']} mínimo", num(p["low"]), num(p["high"]), num(p["low"]), key=k + "_lo",
+                                 format="%g" if p["type"] == "float" else "%d")
+            hi = c2.number_input(f"{p['name']} máximo", num(p["low"]), num(p["high"]), num(p["high"]), key=k + "_hi",
+                                 format="%g" if p["type"] == "float" else "%d")
+            if lo >= hi:
+                st.error(f"«{p['name']}»: el mínimo debe ser menor que el máximo.")
+            elif lo != p["low"] or hi != p["high"]:
+                out[p["name"]] = {"low": lo, "high": hi}
+    _ = rows
+    return out
 
 
 # --------------------------------------------------------------------------- monitoreo
@@ -215,10 +266,18 @@ def _live(run_id: str) -> None:
     if pg.get("mejores_parametros"):
         b = pg["mejores_parametros"]
         st.caption(f"Mejores hiperparámetros (externo {b['externo']}, {b['modelo']}): {b['parametros']}")
+    cnt = pg.get("estados_trials") or {}
+    if any(cnt.values()):
+        c = st.columns(4)
+        for i, (k, lab) in enumerate((("COMPLETE", "Trials completos"), ("PRUNED", "Podados"), ("FAIL", "Fallidos"), ("RUNNING", "En curso"))):
+            c[i].metric(lab, cnt.get(k, 0))
     if pg["pliegues_concluidos"]:
-        st.markdown("**Resultados externos de pliegues CONCLUIDOS** (definitivos para su pliegue):")
-        st.dataframe(pd.DataFrame([{"modelo": e["modelo"], "pliegue": e["externo"], **e["metricas"], "segundos": e["duracion_s"]} for e in pg["pliegues_concluidos"]]),
+        st.markdown("**Pliegues externos evaluados** (estado):")
+        st.dataframe(pd.DataFrame([{"modelo": e["modelo"], "pliegue": e["externo"], "estado": e.get("estado", "evaluado"), "segundos": e["duracion_s"],
+                                    **({} if r["estado"] in ("queued", "running") else e.get("metricas", {}))} for e in pg["pliegues_concluidos"]]),
                      hide_index=True, width="stretch")
+    if pg.get("nota_metricas_externas"):
+        st.info(pg["nota_metricas_externas"] + " Así se evita elegir modelos o hiperparámetros mirando outer_val.")
     if r["estado"] in ("queued", "running"):
         st.caption("Resultados provisionales: la evaluación no está terminada.")
         if api.can("anidado:ejecutar") and not _guest() and st.button("⏹️ Cancelar (entre ensayos/pliegues)", key=f"nx_cancel_{run_id}"):
@@ -289,6 +348,7 @@ def _results() -> None:
                                  "tendencia central y dispersión del desempeño fuera de muestra.", R.ADVERTENCIA_INFERENCIA, R.ADVERTENCIA_NESTED)),
                  f"nx_s_{m}", on_export=et)
         ui.figura(NF.optuna_history(res, m, src, "maximize" if task == "clasificacion" else "minimize"), f"nx_o_{m}", on_export=ef)
+        _optuna_section(res, m, rec, src, et, ef)
         ui.tabla(Tabla(R.params_table(res, m), f"Mejores hiperparámetros por pliegue – {rec['etiqueta']}", "—", src,
                        "Hiperparámetros elegidos SOLO con los 3 pliegues internos de cada pliegue externo.",
                        limitaciones="No implican que un valor sea causalmente mejor."), f"nx_p_{m}", on_export=et)
@@ -317,6 +377,66 @@ def _results() -> None:
                                "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", key="nx_xlsx_dl")
         except api.ApiError as e:
             api.show_error(e)
+
+
+def _optuna_section(res: dict, m: str, rec: dict, src: str, et, ef) -> None:
+    """Pestañas de la búsqueda Optuna (valores INTERNOS) por pliegue externo."""
+    from ml.viz import optuna_figures as OF
+    cfg, d = res["configuracion"], res["datos"]
+    task = cfg["task"]
+    maximize = task == "clasificacion"
+    folds = [f for f in rec["pliegues"] if f.get("ensayos")]
+    if not folds:
+        return
+    st.markdown(f"##### Optimización de hiperparámetros – {rec['etiqueta']}")
+    k = st.selectbox("Pliegue externo", [f["pliegue"] for f in folds], key=f"nx_opk_{m}")
+    fold = next(f for f in folds if f["pliegue"] == k)
+    ctx = {"modelo": rec["etiqueta"], "tarea": task, "objetivo": d["objetivo_etiqueta"], "horizonte": f"{cfg['horizon']} {'semana(s)' if d['frecuencia'] == 'semanal' else 'mes(es)'}",
+           "metrica": cfg["primary_metric"], "direccion": "maximizar" if maximize else "minimizar",
+           "unidad": d["unidad"] if cfg["primary_metric"] in ("rmse", "mae") else "adimensional", "sintetico": d["sintetico"]}
+    t = st.tabs(["Configuración", "Trials", "Mejor configuración", "Resultados anidados"])
+    est = fold.get("estudio") or {}
+    opt = res.get("optimizacion") or {}
+    with t[0]:
+        rows = [("Sampler", est.get("sampler", "tpe")), ("Semilla del sampler", est.get("semilla_sampler", "—")), ("Pruner", est.get("pruner", "none")),
+                ("Trials por pliegue", cfg["trials"]), ("Métrica / dirección", f"{ctx['metrica']} / {ctx['direccion']}"), ("Pliegues", "5 externos × 3 internos"),
+                ("Versión del espacio", est.get("version_espacio", "—")), ("Estudio", est.get("nombre") or "en memoria"),
+                ("Reanudado", "sí" if est.get("reanudado") else "no"), ("Almacén", opt.get("almacen", "en memoria"))]
+        st.dataframe(pd.DataFrame(rows, columns=["Elemento", "Valor"]).astype(str), hide_index=True, width="stretch")
+        if est.get("espacio"):
+            ui.tabla(Tabla(pd.DataFrame(est["espacio"]), f"Espacio de búsqueda efectivo – {rec['etiqueta']}", "—", src,
+                           "Rangos aprobados tras las acotaciones del usuario; parámetros condicionales sólo se sugieren cuando su condición se cumple.",
+                           limitaciones="Un espacio distinto produce una versión distinta y no es comparable."), f"nx_sp_{m}_{k}", on_export=et)
+    with t[1]:
+        df = OF.trials_frame(fold)
+        df = df.astype({c: str for c in df.columns if df[c].dtype == object})          # parámetros mixtos (p. ej. "none" | 4)
+        if fold.get("conteo_estados"):
+            st.caption(" · ".join(f"{a}: {b}" for a, b in fold["conteo_estados"].items()))
+        ui.tabla(Tabla(df.round(5), f"Trials – {rec['etiqueta']} – pliegue externo {k}", ctx["metrica"], src,
+                       "Valor interno (media de 3 pliegues internos), estado y parámetros de cada trial.",
+                       limitaciones="Valores INTERNOS: no son desempeño de generalización."), f"nx_tr_{m}_{k}", on_export=et)
+        for fn, key in ((lambda: OF.history(fold, ctx, maximize, src), "hist"), (lambda: OF.states(fold, ctx, src), "est"),
+                        (lambda: OF.intermediate(fold, ctx, src), "int"), (lambda: OF.slices(fold, ctx, src), "sl"),
+                        (lambda: OF.parallel(fold, ctx, src), "par"), (lambda: OF.contour(fold, ctx, src), "con"),
+                        (lambda: OF.importance(fold, ctx, src), "imp")):
+            fig, why = fn()
+            if fig is not None:
+                ui.figura(fig, f"nx_of_{key}_{m}_{k}", on_export=ef)
+            else:
+                st.caption(f"ℹ️ {why}")
+    with t[2]:
+        bp = pd.DataFrame([{"pliegue externo": f["pliegue"], "mejor trial": f.get("mejor_ensayo"), "valor interno": f.get("mejor_valor_interno"),
+                            **{f"p_{a}": b for a, b in f["mejores_parametros"].items()}} for f in rec["pliegues"]])
+        ui.tabla(Tabla(bp.round(5), f"Parámetros ganadores por pliegue externo – {rec['etiqueta']}", "—", src,
+                       "El mejor trial COMPLETO de cada estudio (los podados o fallidos nunca se eligen); variación entre pliegues indica inestabilidad.",
+                       limitaciones="Seleccionados sólo con pliegues internos; no implican causalidad."), f"nx_bp_{m}", on_export=et)
+    with t[3]:
+        if res.get("estado") not in ("completado", "cancelado"):
+            st.info("Resultados externos disponibles al finalizar la ejecución.")
+        else:
+            ui.tabla(Tabla(R.fold_table(res, m), f"Resultados anidados (outer_val) – {rec['etiqueta']}", d["unidad"], src,
+                           "Métrica externa de cada pliegue con los parámetros ganadores reentrenados en outer_train.",
+                           limitaciones=R.ADVERTENCIA_INFERENCIA), f"nx_on_{m}", on_export=et)
 
 
 def _history() -> None:

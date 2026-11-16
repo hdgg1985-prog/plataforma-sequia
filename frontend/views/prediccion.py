@@ -41,6 +41,13 @@ def render() -> None:
         api.show_error(e)
         return
     last = dash.get("dataset", {}).get("ultimo_mes")
+    mode = st.radio("Modo", ["fase6", "lotes"], horizontal=True, key="pred_mode",
+                    format_func={"fase6": "Inferencia individual trazable (release registrado, severidad por regla, ficha)",
+                                 "lotes": "Modelo en producción (individual y por lotes, v1)"}.get)
+    if mode == "fase6":
+        from frontend.views import inferencia_individual
+        inferencia_individual.render()
+        return
     if api.can("prediccion:ejecutar"):
         t1, t2 = st.tabs(["Individual", "Por lotes"])
         with t1, st.form("pred1"):

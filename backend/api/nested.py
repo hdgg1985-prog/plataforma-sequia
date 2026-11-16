@@ -20,7 +20,8 @@ from backend.models.entities import DatasetVersion, HydroDataset, NestedRun
 from backend.security.deps import Principal, require
 from backend.services import nested as svc
 from ml.nested import data as D
-from ml.nested.engine import PRIMARY
+from ml.nested import spaces as SP
+from ml.nested.engine import PRIMARY, PRUNERS, SAMPLERS
 from ml.nested.models import LABELS, MODELS, SPACES_DOC
 
 router = APIRouter(prefix="/nested", tags=["Entrenamiento anidado 5×3"])
@@ -28,6 +29,11 @@ router = APIRouter(prefix="/nested", tags=["Entrenamiento anidado 5×3"])
 
 def _cid(r: Request):
     return getattr(r.state, "correlation_id", None)
+
+
+def _show_synth() -> bool:
+    from backend.services.datasets import synthetic_allowed
+    return synthetic_allowed()
 
 
 def _no_guest(p: Principal) -> None:
@@ -41,8 +47,151 @@ def options(p: Principal = Depends(require("anidado:ver"))):
             "metricas": PRIMARY, "horizontes": [1, 2, 4], "objetivos": D.TARGETS,
             "ensayos": {"prueba_rapida": [1, 2, 3], "evaluacion_predeterminado": 20, "rango_evaluacion": [5, 50]},
             "validacion": {"externos": 5, "internos": 3, "fraccion_validacion_externa": 0.5, "fraccion_validacion_interna": 0.4,
-                           "purga": "fecha objetivo de entrenamiento < inicio de la validación (≥ horizonte)"},
+                           "purga": "fecha objetivo de entrenamiento < inicio de la validación (≥ horizonte)", "bloqueado_modo_cientifico": True},
+            "samplers": SAMPLERS, "pruners": PRUNERS,
+            "direccion": {"clasificacion": "maximizar", "regresion": "minimizar"},
+            "espacios": {t: {m: SP.describe(t, m) for m in ms} for t, ms in MODELS.items()},
+            "version_espacios": {t: {m: SP.space_version(t, m) for m in ms} for t, ms in MODELS.items()},
+            "grilla_compatible": {t: {m: SP.grid_space(SP.spec(t, m))[1] for m in ms} for t, ms in MODELS.items()},
             "costo_ajustes_por_ensayo": "modelos × 5 externos × 3 internos × ensayos (+ 3 ajustes de umbral en clasificación + 1 reentrenamiento por pliegue)"}
+
+
+SENSIBILIDAD = {"distancia": "sensibilidad", "mismo_punto": "sensibilidad_pluviometros"}
+
+
+@router.get("/sensibilidad")
+def sensibilidad(p: Principal = Depends(require("anidado:ver"))):
+    """Resúmenes del análisis de sensibilidad a la fuente (sólo lectura). Rutas fijas del servidor: no se aceptan rutas
+    del cliente. Oculto al invitado porque usa datos de ANA descargados con la cuenta del usuario."""
+    if p.user.username == get_settings().guest_username:
+        raise HTTPException(403, "El análisis de sensibilidad usa datos de ANA y no está disponible para el acceso de invitado")
+    out = {}
+    for key, folder in SENSIBILIDAD.items():
+        f = get_settings().artifacts_dir / folder / "resumen.json"
+        try:
+            out[key] = json.loads(f.read_text(encoding="utf-8")) if f.is_file() else None
+        except (OSError, ValueError):
+            out[key] = None
+    return out
+
+
+# ---------------------------------------------------------------- ejecutar el análisis con un dataset nuevo (botón)
+def _sens_dir():
+    return get_settings().artifacts_dir / "sensibilidad"
+
+
+def _sens_script():
+    from pathlib import Path
+    return Path(__file__).resolve().parents[2] / "scripts" / "sensibilidad.py"
+
+
+def _scenarios() -> dict[str, str]:
+    """Escenarios vigentes: los base del script más los agregados desde la app (persistentes)."""
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("_sens_script", _sens_script())
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    out = {k: v[0] for k, v in mod.SCENARIOS.items()}
+    f = _sens_dir() / "escenarios_extra.json"
+    try:
+        out.update(json.loads(f.read_text(encoding="utf-8")) if f.is_file() else {})
+    except (OSError, ValueError):
+        pass
+    return out
+
+
+def _sens_status() -> dict:
+    f = _sens_dir() / "ejecucion.json"
+    try:
+        st = json.loads(f.read_text(encoding="utf-8")) if f.is_file() else {}
+    except (OSError, ValueError):
+        st = {}
+    if st.get("estado") in ("iniciando", "en_curso") and st.get("pid"):
+        import psutil
+        if not psutil.pid_exists(int(st["pid"])):
+            st |= {"estado": "error", "mensaje": "El proceso del análisis terminó inesperadamente (¿se reinició el equipo?). Puede volver a ejecutarlo."}
+    return st
+
+
+def _sens_guard(p: Principal) -> None:
+    if p.user.username == get_settings().guest_username:
+        raise HTTPException(403, "El análisis de sensibilidad usa datos de ANA y no está disponible para el acceso de invitado")
+
+
+@router.get("/sensibilidad/estado")
+def sensibilidad_estado(p: Principal = Depends(require("anidado:ver"))):
+    """Estado de la última ejecución lanzada desde la app y avance de cada entrenamiento del escenario nuevo."""
+    _sens_guard(p)
+    st = _sens_status()
+    prog = {}
+    esc = st.get("escenario")
+    if esc:
+        for task in ("regresion", "clasificacion"):
+            p_, fin = 0.0, False
+            for ev in (_sens_dir() / f"{esc}_{task}").glob("*/events.jsonl"):
+                for line in ev.read_text(encoding="utf-8", errors="ignore").splitlines()[-200:]:
+                    try:
+                        e = json.loads(line)
+                    except ValueError:
+                        continue
+                    p_ = max(p_, float(e.get("progreso") or 0))
+                    fin = fin or "run_finished" in line
+            prog[task] = 1.0 if fin else round(p_, 3)
+    return {"ejecucion": st, "avance": prog, "escenarios": _scenarios()}
+
+
+@router.get("/sensibilidad/candidatos")
+def sensibilidad_candidatos(p: Principal = Depends(require("anidado:ver")), db: Session = Depends(get_db)):
+    """Datasets REALES que aún no son escenarios del análisis (última versión de cada uno)."""
+    _sens_guard(p)
+    from backend.models.entities import Dataset
+    names = set(_scenarios().values())
+    out = []
+    for d in db.execute(select(Dataset).order_by(Dataset.id)).scalars():
+        if d.is_synthetic or not d.versions or d.name in names:
+            continue
+        v = d.versions[-1]
+        out.append({"version_id": v.id, "nombre": f"{d.name} v{v.version}", "filas": v.n_rows, "desde": v.date_start, "hasta": v.date_end,
+                    "activo": d.is_active})
+    return out
+
+
+class SensRunIn(BaseModel):
+    version_id: int
+    ensayos: int = Field(10, ge=5, le=20)
+
+
+@router.post("/sensibilidad/ejecutar", status_code=202)
+def sensibilidad_ejecutar(body: SensRunIn, request: Request, p: Principal = Depends(require("anidado:ejecutar", "modelos:ejecutar")),
+                          db: Session = Depends(get_db)):
+    """Agrega un dataset real como escenario nuevo y lo compara contra los actuales en segundo plano. Reutiliza los
+    escenarios ya entrenados; no modifica el dataset activo ni los releases."""
+    _sens_guard(p)
+    import subprocess
+    import sys
+    st = _sens_status()
+    if st.get("estado") in ("iniciando", "en_curso"):
+        raise HTTPException(409, f"Ya hay un análisis en curso con «{st.get('dataset')}»; espere a que termine")
+    dv = db.get(DatasetVersion, body.version_id)
+    if dv is None:
+        raise HTTPException(404, "Versión de dataset no encontrada")
+    if dv.dataset.is_synthetic:
+        raise HTTPException(409, "Los datasets SINTÉTICOS no se usan en el análisis de sensibilidad")
+    if dv.dataset.name in set(_scenarios().values()):
+        raise HTTPException(409, "Ese dataset ya forma parte del análisis de sensibilidad")
+    d = _sens_dir()
+    d.mkdir(parents=True, exist_ok=True)
+    log = open(d / "log_ejecucion_app.txt", "w", encoding="utf-8")
+    flags = (subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP) if sys.platform == "win32" else 0
+    proc = subprocess.Popen([sys.executable, str(_sens_script()), "agregar", "--version-id", str(dv.id), "--ensayos", str(body.ensayos)],
+                            stdout=log, stderr=subprocess.STDOUT, cwd=str(_sens_script().parents[1]), creationflags=flags,
+                            start_new_session=sys.platform != "win32")
+    status = {"estado": "iniciando", "pid": proc.pid, "dataset": dv.dataset.name, "version_id": dv.id, "ensayos": body.ensayos,
+              "usuario": p.user.username, "inicio": datetime.now(timezone.utc).isoformat(), "fin": None, "mensaje": "Iniciando"}
+    (d / "ejecucion.json").write_text(json.dumps(status, ensure_ascii=False, indent=1), encoding="utf-8")
+    audit.record(module="anidado", operation="sensibilidad_ejecutar", user=p.user, correlation_id=_cid(request),
+                 input_summary={"version_id": dv.id, "dataset": dv.dataset.name, "ensayos": body.ensayos}, output_summary={"pid": proc.pid})
+    return status
 
 
 @router.get("/datasets")
@@ -54,6 +203,10 @@ def datasets(p: Principal = Depends(require("anidado:ver")), db: Session = Depen
             "frecuencia": "semanal" if h.frequency == "W" else "mensual", "filas": h.n_rows, "desde": h.date_start, "hasta": h.date_end,
             "estaciones": h.stations, "organizacion": h.organization, "url": h.url, "licencia": h.license}
            for h in db.execute(select(HydroDataset).order_by(HydroDataset.id)).scalars()]
+    for d in spi + hyd:
+        d["ejecutable"] = _show_synth() or not d["sintetico"]
+        if not d["ejecutable"]:
+            d["nombre"] += " · SINTÉTICO (no ejecutable)"
     return {"spi": spi, "caudal": hyd}
 
 
@@ -93,6 +246,9 @@ async def upload_hydro(request: Request, file: UploadFile = File(...), name: str
 
 @router.post("/hydro/seed", status_code=201)
 def seed_hydro(request: Request, p: Principal = Depends(require("anidado:crear")), db: Session = Depends(get_db)):
+    from backend.services.datasets import SYNTHETIC_BLOCKED, synthetic_allowed
+    if not synthetic_allowed():
+        raise HTTPException(403, SYNTHETIC_BLOCKED)
     df = D.synthetic_hydro(get_settings().random_seed)
     q = {"frecuencia": "semanal", "filas": len(df), "_freq": "W", "advertencia": "SINTÉTICO – sólo para comprobar el flujo; no representa La Libertad"}
     name = f"Semilla sintética de caudal semanal ({datetime.now():%Y%m%d-%H%M%S})"
@@ -114,6 +270,9 @@ def _load(db: Session, source: str, dataset_id: int):
         dv = db.get(DatasetVersion, dataset_id)
         if dv is None:
             raise HTTPException(404, "Versión de dataset no encontrada")
+        from backend.services.datasets import SYNTHETIC_BLOCKED, synthetic_allowed
+        if dv.dataset.is_synthetic and not synthetic_allowed():
+            raise HTTPException(409, SYNTHETIC_BLOCKED)
         return load_observations(db, dv.id), dv.sha256, "MS", dv.dataset.is_synthetic
     h = db.get(HydroDataset, dataset_id)
     if h is None:
@@ -122,6 +281,9 @@ def _load(db: Session, source: str, dataset_id: int):
     path = get_settings().datasets_dir / h.file_path
     if hashlib.sha256(path.read_bytes()).hexdigest() != h.sha256:
         raise HTTPException(409, "La huella SHA-256 del archivo no coincide con la registrada")
+    from backend.services.datasets import SYNTHETIC_BLOCKED, synthetic_allowed
+    if h.is_synthetic and not synthetic_allowed():
+        raise HTTPException(409, SYNTHETIC_BLOCKED)
     return pd.read_csv(path, parse_dates=["date"]), h.sha256, h.frequency, h.is_synthetic
 
 
@@ -156,6 +318,13 @@ class RunIn(CheckIn):
     time_budget_min: float | None = Field(None, ge=5, le=1440)
     nested_5x3: bool = True
     repetir: bool = False
+    sampler: str = Field("tpe", pattern="^(tpe|random|grid)$")
+    pruner: str = Field("none", pattern="^(none|median)$")
+    pruner_min_trials: int = Field(5, ge=0, le=50)
+    pruner_warmup: int = Field(0, ge=0, le=2)
+    space_overrides: dict | None = None          # {modelo: {parametro: {low, high} | {choices}}}; sólo estrecha
+    persist_studies: bool = True
+    resume: bool = False
 
 
 @router.post("/runs", status_code=202)
@@ -172,16 +341,41 @@ def start(body: RunIn, request: Request, p: Principal = Depends(require("anidado
         raise HTTPException(422, f"Modelos no válidos para {body.task}: {bad}")
     if body.primary_metric not in PRIMARY[body.task]:
         raise HTTPException(422, f"Métrica primaria no válida para {body.task}")
+    ov = body.space_overrides or {}
+    if ov and not set(ov) <= set(body.models):
+        raise HTTPException(422, f"space_overrides debe indicarse por modelo seleccionado: {sorted(set(ov) - set(body.models))}")
+    for m in body.models:
+        try:
+            sp = SP.spec(body.task, m, ov.get(m))
+        except (ValueError, TypeError) as e:
+            raise HTTPException(422, f"Espacio de {m}: {e}") from e
+        if body.sampler == "grid":
+            g, why = SP.grid_space(sp)
+            if g is None:
+                raise HTTPException(422, f"GridSampler incompatible con {LABELS[m]}: {why}. Use TPE o Random, o acote el espacio a valores discretos.")
     _, sha, _, synth = _load(db, body.source, body.dataset_id)
     cfg = {**body.model_dump(exclude={"repetir"}), "dataset_sha256": sha}
-    h = svc.config_hash(cfg)
-    dup = db.execute(select(NestedRun).where(NestedRun.config_hash == h).order_by(NestedRun.id.desc())).scalars().first()
+    run_id = str(uuid.uuid4())
+    dup = db.execute(select(NestedRun).where(NestedRun.config_hash == svc.config_hash(cfg)).order_by(NestedRun.id.desc())).scalars().first()
     if dup and dup.status in svc.ACTIVE:
         raise HTTPException(409, f"Ya hay una ejecución idéntica en curso ({dup.run_id})")
-    if dup and dup.status == "completed" and not body.repetir:
+    if dup and dup.status == "completed" and not body.repetir and not body.resume:
         raise HTTPException(409, {"mensaje": f"Esta configuración ya se ejecutó ({dup.run_id}). Marque «repetir» para volver a ejecutarla.",
                                   "run_id": dup.run_id})
-    run = NestedRun(run_id=str(uuid.uuid4()), user_id=p.user.id, username=p.user.username, roles=",".join(p.role_codes), source=body.source,
+    if body.persist_studies:
+        from ml.nested.cli import default_storage, existing_studies, study_name
+        names = [study_name(sha, body.task, body.target, body.horizon, m, k, SP.space_version(body.task, m, ov.get(m)), body.primary_metric, body.seed)
+                 for m in body.models for k in range(1, 6)]
+        have = existing_studies(default_storage(), names)
+        if body.resume and not have:
+            raise HTTPException(422, "No hay estudios Optuna previos con esta configuración: no hay nada que reanudar")
+        if have and not body.resume:
+            if not body.repetir:
+                raise HTTPException(409, {"mensaje": f"Ya existen {len(have)} estudios Optuna con esta configuración. Marque «reanudar» para continuarlos "
+                                                     "o «repetir» para crear estudios nuevos etiquetados.", "estudios": have[:5]})
+            cfg["study_tag"] = run_id.split("-")[0]
+    h = svc.config_hash(cfg)
+    run =NestedRun(run_id=run_id, user_id=p.user.id, username=p.user.username, roles=",".join(p.role_codes), source=body.source,
                     dataset_id=body.dataset_id, dataset_sha256=sha, task=body.task, target=body.target, horizon=body.horizon, models=body.models,
                     seed=body.seed, trials=body.trials, primary_metric=body.primary_metric, config=cfg, config_hash=h, status="queued",
                     is_synthetic=bool(synth))
@@ -218,8 +412,11 @@ def _get(db: Session, run_id: str) -> NestedRun:
 @router.get("/runs/{run_id}")
 def get_run(run_id: str, resultados: bool = False, p: Principal = Depends(require("anidado:ver")), db: Session = Depends(get_db)):
     r = _get(db, run_id)
-    out = {**_run_out(r), "progreso": svc.progress(run_id)}
-    if resultados and r.results_path:
+    active = r.status in svc.ACTIVE
+    out = {**_run_out(r), "progreso": svc.progress(run_id, active=active)}
+    if active:
+        out["resumen"] = None                     # las métricas externas se publican sólo al terminar
+    if resultados and r.results_path and not active:
         from pathlib import Path
         f = Path(r.results_path)
         if f.exists():
@@ -251,6 +448,102 @@ def report(run_id: str, request: Request, p: Principal = Depends(require("anidad
                  input_summary={"run_id": run_id, "dataset_sha256": r.dataset_sha256})
     return StreamingResponse(io.BytesIO(data), media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
                              headers={"Content-Disposition": f"attachment; filename=anidado_{run_id[:8]}.xlsx"})
+
+
+# --------------------------------------------------------------------------- Fase 3: evaluación (sólo lectura de resultados guardados)
+class EvalIn(BaseModel):
+    threshold_mode: str = Field("registrado", pattern="^(registrado|sensibilidad)$")
+    threshold: float | None = None
+    positive: int = Field(1, ge=0, le=1)
+    average: str = Field("macro", pattern="^(macro|micro|weighted)$")
+    summary: str = Field("pliegue", pattern="^(pliegue|estacion|temporada|agregado)$")
+    models: list[str] | None = None
+
+
+def _finished_results(db: Session, run_id: str) -> tuple[NestedRun, dict]:
+    from pathlib import Path
+    r = _get(db, run_id)
+    if r.status not in ("completed", "cancelled"):
+        raise HTTPException(409, f"La ejecución está «{r.status}»: sólo se evalúan ejecuciones finalizadas")
+    if not r.results_path or not Path(r.results_path).exists():
+        raise HTTPException(409, "La ejecución no tiene resultados guardados")
+    return r, json.loads(Path(r.results_path).read_text(encoding="utf-8"))
+
+
+def _evaluate(db: Session, run_id: str, body: EvalIn) -> tuple[NestedRun, dict]:
+    from ml.evaluation.nested_eval import evaluate_cached
+    r, res = _finished_results(db, run_id)
+    if body.threshold_mode == "sensibilidad" and body.threshold is None:
+        raise HTTPException(422, "Indique el umbral para el análisis de sensibilidad")
+    if r.task == "regresion" and body.threshold_mode != "registrado":
+        raise HTTPException(422, "El umbral sólo aplica a clasificación")
+    out = evaluate_cached(res, threshold_mode=body.threshold_mode, threshold=body.threshold, positive=body.positive, average=body.average,
+                          summary=body.summary, models=body.models)
+    return r, out
+
+
+@router.post("/evaluation/{run_id}")
+def evaluation(run_id: str, body: EvalIn, request: Request, p: Principal = Depends(require("anidado:ver")), db: Session = Depends(get_db)):
+    try:
+        r, out = _evaluate(db, run_id, body)
+    except HTTPException:
+        raise
+    except Exception as e:  # noqa: BLE001 – mensaje seguro al usuario, detalle técnico al log/bitácora
+        import logging
+        logging.getLogger(__name__).exception("Fallo de evaluación %s", run_id)
+        audit.record(module="anidado", operation="evaluacion_error", status="ERROR", user=p.user, correlation_id=_cid(request),
+                     input_summary={"run_id": run_id}, result=f"{type(e).__name__}: {str(e)[:300]}")
+        raise HTTPException(500, "No se pudo evaluar la ejecución; el detalle técnico quedó registrado") from e
+    if out.get("cache") == "calculada":
+        audit.record(module="anidado", operation="evaluacion_iniciada", user=p.user, correlation_id=_cid(request),
+                     input_summary={"run_id": run_id, "dataset_sha256": r.dataset_sha256, **body.model_dump()},
+                     output_summary={"pliegues_evaluables": out["integridad"]["pliegues_evaluables"], "exploratorio": out["sensibilidad_exploratoria"]})
+    return out
+
+
+@router.post("/evaluation/{run_id}/save", status_code=201)
+def save_evaluation(run_id: str, body: EvalIn, request: Request, p: Principal = Depends(require("anidado:crear")), db: Session = Depends(get_db)):
+    from backend.models.entities import NestedEvaluation
+    from ml.nested.artifacts import versions
+    _no_guest(p)
+    r, out = _evaluate(db, run_id, body)
+    ev = NestedEvaluation(run_id=run_id, dataset_sha256=r.dataset_sha256, config=body.model_dump(), config_key=out.get("clave_cache", ""),
+                          results={k: out[k] for k in ("integridad", "por_pliegue", "resumen", "estadistica", "ranking", "completitud", "advertencias",
+                                                       "configuracion_fase2", "configuracion_evaluacion")},
+                          statistical_methods=out["estadistica"]["pliegues"]["metodo"], exploratory=out["sensibilidad_exploratoria"],
+                          is_synthetic=out["sintetico"], versions=versions(), user_id=p.user.id)
+    db.add(ev)
+    db.commit()
+    audit.record(module="anidado", operation="evaluacion_guardada", user=p.user, correlation_id=_cid(request),
+                 input_summary={"run_id": run_id, "dataset_sha256": r.dataset_sha256}, output_summary={"evaluacion_id": ev.id})
+    return {"id": ev.id, "run_id": run_id}
+
+
+@router.get("/evaluations")
+def list_evaluations(run_id: str | None = None, p: Principal = Depends(require("anidado:ver")), db: Session = Depends(get_db)):
+    from backend.models.entities import NestedEvaluation
+    q = select(NestedEvaluation).order_by(NestedEvaluation.id.desc())
+    if run_id:
+        q = q.where(NestedEvaluation.run_id == run_id)
+    return [{"id": e.id, "run_id": e.run_id, "dataset_sha256": e.dataset_sha256, "config": e.config, "exploratorio": e.exploratory,
+             "sintetico": e.is_synthetic, "creado": e.created_at, "metodo": e.statistical_methods} for e in db.execute(q.limit(200)).scalars()]
+
+
+@router.post("/evaluation/{run_id}/report.{fmt}")
+def evaluation_report(run_id: str, fmt: str, body: EvalIn, request: Request, p: Principal = Depends(require("anidado:exportar")),
+                      db: Session = Depends(get_db)):
+    from ml.evaluation.eval_outputs import document
+    from reporting.builder import render_docx, render_pdf, render_xlsx
+    if fmt not in ("pdf", "docx", "xlsx"):
+        raise HTTPException(422, "Formato: pdf, docx o xlsx")
+    r, out = _evaluate(db, run_id, body)
+    doc = document(out, p.user.full_name, get_settings().app_version)
+    data = {"pdf": render_pdf, "docx": render_docx, "xlsx": render_xlsx}[fmt](doc)
+    mime = {"pdf": "application/pdf", "docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+            "xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"}[fmt]
+    audit.record(module="anidado", operation="exportar_reporte_evaluacion", user=p.user, correlation_id=_cid(request),
+                 input_summary={"run_id": run_id, "formato": fmt, "dataset_sha256": r.dataset_sha256, **body.model_dump()})
+    return StreamingResponse(io.BytesIO(data), media_type=mime, headers={"Content-Disposition": f"attachment; filename=evaluacion_{run_id[:8]}.{fmt}"})
 
 
 class ExportIn(BaseModel):

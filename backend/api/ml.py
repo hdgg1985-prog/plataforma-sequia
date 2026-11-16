@@ -12,7 +12,7 @@ from sqlalchemy.orm import Session
 
 from backend.audit import service as audit
 from backend.core.database import get_db
-from backend.models.entities import (Deployment, DriftReport, Experiment, Hyperparameter, Metric, MLModel, ModelVersion,
+from backend.models.entities import (DatasetVersion, Deployment, DriftReport, Experiment, Hyperparameter, Metric, MLModel, ModelVersion,
                                      Prediction, Station)
 from backend.schemas.schemas import DriftIn, ExperimentIn, ModelActionIn, PredictIn, RollbackIn
 from backend.security.deps import Principal, require
@@ -26,10 +26,17 @@ def _cid(r: Request):
     return getattr(r.state, "correlation_id", None)
 
 
-def _exp_out(e: Experiment) -> dict:
+def _dataset_info(db: Session) -> dict[int, dict]:
+    """Nombre y carácter sintético de cada versión de dataset (para rotular los experimentos)."""
+    return {v.id: {"dataset_nombre": f"{v.dataset.name} v{v.version}", "sintetico": bool(v.dataset.is_synthetic)}
+            for v in db.execute(select(DatasetVersion)).scalars()}
+
+
+def _exp_out(e: Experiment, info: dict[int, dict] | None = None) -> dict:
     return {"id": e.id, "name": e.name, "task": e.task, "horizon": e.horizon, "dataset_version_id": e.dataset_version_id,
             "status": e.status, "progress": e.progress, "message": e.message, "summary": e.summary, "config": e.config,
-            "created_at": e.created_at, "started_at": e.started_at, "finished_at": e.finished_at}
+            "created_at": e.created_at, "started_at": e.started_at, "finished_at": e.finished_at,
+            **((info or {}).get(e.dataset_version_id) or {"dataset_nombre": None, "sintetico": None})}
 
 
 @router.post("/experiments", status_code=202)
@@ -45,7 +52,11 @@ def create_experiment(body: ExperimentIn, request: Request, p: Principal = Depen
 
 @router.get("/experiments")
 def list_experiments(p: Principal = Depends(require("modelos:ver")), db: Session = Depends(get_db)):
-    return [_exp_out(e) for e in db.execute(select(Experiment).order_by(Experiment.id.desc())).scalars()]
+    from backend.services.datasets import synthetic_allowed
+    info, show = _dataset_info(db), synthetic_allowed()
+    prod = {mv.experiment_id for mv in db.execute(select(ModelVersion).where(ModelVersion.stage == "produccion")).scalars()}
+    out = [_exp_out(e, info) | {"en_produccion": e.id in prod} for e in db.execute(select(Experiment).order_by(Experiment.id.desc())).scalars()]
+    return [e | {"ejecutable": show or not e["sintetico"]} for e in out]
 
 
 @router.get("/experiments/{exp_id}")
@@ -53,7 +64,7 @@ def get_experiment(exp_id: int, p: Principal = Depends(require("modelos:ver")), 
     e = db.get(Experiment, exp_id)
     if e is None:
         raise HTTPException(404, "Experimento no encontrado")
-    return _exp_out(e)
+    return _exp_out(e, _dataset_info(db))
 
 
 @router.get("/experiments/{exp_id}/results")
@@ -90,15 +101,20 @@ def trials(exp_id: int, model: str, p: Principal = Depends(require("modelos:ver"
 
 @router.get("/models")
 def registry(p: Principal = Depends(require("modelos:ver")), db: Session = Depends(get_db)):
+    from backend.services.datasets import synthetic_allowed
+    info, show = _dataset_info(db), synthetic_allowed()
+    exp_ds = {e.id: e.dataset_version_id for e in db.execute(select(Experiment)).scalars()}
     out = []
     for mv in db.execute(select(ModelVersion).order_by(ModelVersion.id.desc())).scalars():
+        synth = bool((info.get(exp_ds.get(mv.experiment_id)) or {}).get("sintetico"))
         mets = {f"{m.split}_{m.name}": m.value for m in db.execute(select(Metric).where(Metric.model_version_id == mv.id)).scalars()}
         hps = {h.name: json.loads(h.value) for h in db.execute(select(Hyperparameter).where(Hyperparameter.model_version_id == mv.id)).scalars()}
         out.append({"id": mv.id, "model": mv.model.name, "algorithm": mv.model.algorithm, "family": mv.model.family, "task": mv.model.task,
                     "horizon": mv.model.horizon, "version": mv.version, "stage": mv.stage, "is_winner": mv.is_winner,
                     "selection_score": mv.selection_score, "experiment_id": mv.experiment_id, "sha256": mv.sha256,
                     "train_time_s": mv.train_time_s, "infer_time_ms": mv.infer_time_ms, "mlflow_run_id": mv.mlflow_run_id,
-                    "created_at": mv.created_at, "metrics": mets, "hyperparameters": hps, "extra": mv.extra})
+                    "created_at": mv.created_at, "metrics": mets, "hyperparameters": hps, "extra": mv.extra,
+                    "sintetico": synth, "publicable": show or not synth})
     return out
 
 

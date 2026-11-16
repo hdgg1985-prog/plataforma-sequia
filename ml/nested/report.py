@@ -77,9 +77,10 @@ def trials_table(res: dict, model: str) -> pd.DataFrame:
     rows = []
     for f in res["modelos"][model]["pliegues"]:
         for t in f["ensayos"]:
-            rows.append({"Pliegue externo": f["pliegue"], "Ensayo": t["ensayo"], "Valor interno (media 3 pliegues)": t["valor"],
-                         "Interno 1": t["valores_internos"][0], "Interno 2": t["valores_internos"][1], "Interno 3": t["valores_internos"][2],
-                         "Parámetros": str(t["parametros"])})
+            vi = list(t.get("valores_internos") or []) + [None, None, None]         # podados/fallidos: pliegues no evaluados
+            rows.append({"Pliegue externo": f["pliegue"], "Ensayo": t["ensayo"], "Estado": t.get("estado", "COMPLETE"),
+                         "Valor interno (media 3 pliegues)": t.get("valor"),
+                         "Interno 1": vi[0], "Interno 2": vi[1], "Interno 3": vi[2], "Parámetros": str(t.get("parametros"))})
     return pd.DataFrame(rows)
 
 

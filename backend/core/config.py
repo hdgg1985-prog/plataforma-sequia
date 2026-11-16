@@ -71,6 +71,7 @@ class Settings:
     max_upload_mb: int = 20
     guest_access: bool = False      # acceso directo por enlace como invitado de sólo lectura
     guest_username: str = "invitado"
+    allow_synthetic: bool = False   # datos semilla SINTÉTICOS: sólo para pruebas (ALLOW_SYNTHETIC=1); la app opera sólo con datos reales
     # Módulo «Datos e imágenes»: almacenamiento en disco (no BLOB) y límites de carga
     images_dir: Path = ROOT_DIR / "datasets" / "imagenes"
     img_max_file_mb: int = 50
@@ -119,6 +120,7 @@ def get_settings() -> Settings:
         max_upload_mb=_env_int("MAX_UPLOAD_MB", 20),
         guest_access=(_env("GUEST_ACCESS", "0") or "0").strip().lower() in {"1", "true", "si", "sí", "yes"},
         guest_username=_env("GUEST_USERNAME", "invitado"),
+        allow_synthetic=(_env("ALLOW_SYNTHETIC", "0") or "0").strip().lower() in {"1", "true", "si", "sí", "yes"},
         images_dir=Path(_env("IMAGES_DIR", str(Path(_env("DATASETS_DIR", str(ROOT_DIR / "datasets"))) / "imagenes"))),
         img_max_file_mb=_env_int("IMG_MAX_FILE_MB", 50),
         img_max_total_mb=_env_int("IMG_MAX_TOTAL_MB", 200),

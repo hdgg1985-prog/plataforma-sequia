@@ -1,0 +1,6 @@
+# Rama OPCIONAL de visión (Fase 4 – explicabilidad de imágenes). La plataforma tabular NO la necesita.
+# Verificado el 07/11/2026 en Windows 11, Python 3.11.9, sólo CPU (sin GPU disponible):
+#   .venv\Scripts\python.exe -m pip install -r requirements-vision.txt --index-url https://download.pytorch.org/whl/cpu
+# Tamaño aproximado de la rueda CPU: ~200 MB. Grad-CAM++ y la captura de atención se implementan en ml/vision
+# (no se requieren pytorch-grad-cam, opencv ni timm).
+torch==2.15.0

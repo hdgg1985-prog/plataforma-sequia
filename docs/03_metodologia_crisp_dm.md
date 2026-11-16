@@ -25,7 +25,7 @@ Ver `01_analisis_y_requerimientos.md` (diagnóstico, objetivos, interesados, alc
 
 **Diccionario de datos** (`ml/data/schema.py::DICTIONARY`, endpoint `GET /api/v1/data-dictionary`): `station_code` (texto), `date` (mes), `precip_mm` (mm/mes, 0–2000), `t2m_c`, `tmax_c`, `tmin_c` (°C), `rh_pct` (%, 0–100), `wind_ms` (m/s), `radiation_mj`, `evap_flux_mj` (MJ/m²/día), `oni` (°C).
 
-**Calidad y limitaciones (dataset público, medido por el EDA):** sin faltantes salvo radiación (6,8 % – meses recientes sin dato); sin duplicados de clave; **4 puntos caían en 2 celdas compartidas** (OTU=TRU, SCH=HUA), por lo que se excluyeron OTU y SCH (registrado en la procedencia de la versión); la lluvia de reanálisis subestima los totales andinos (p. ej., ~325 mm/año en la celda de Huamachuco) y no reproduce bien las lluvias costeras de El Niño: el SPI, al ser relativo a la climatología de cada celda, atenúa pero no elimina este sesgo.
+**Calidad y limitaciones (dataset público, medido por el EDA):** sin faltantes salvo radiación (6,8 % – NASA POWER no la ofrece para 1981–1983); sin duplicados de clave; **4 puntos caían en 2 celdas compartidas** (OTU=TRU, SCH=HUA), por lo que se excluyeron OTU y SCH (registrado en la procedencia de la versión); la lluvia de reanálisis subestima los totales andinos (p. ej., ~325 mm/año en la celda de Huamachuco) y no reproduce bien las lluvias costeras de El Niño: el SPI, al ser relativo a la climatología de cada celda, atenúa pero no elimina este sesgo.
 
 **No se presentan datos sintéticos como reales:** cada dataset lleva `is_synthetic`, la fuente es `SINTETICO` y la interfaz, el dashboard y los reportes muestran advertencias.
 

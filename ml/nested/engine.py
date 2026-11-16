@@ -28,7 +28,15 @@ from ml.nested.models import LABELS, NotEvaluableError, make, suggest
 from ml.nested.splits import check_classes
 
 optuna.logging.set_verbosity(optuna.logging.WARNING)
-PRIMARY = {"clasificacion": {"roc_auc": "ROC-AUC", "pr_auc": "PR-AUC (precisión promedio)"}, "regresion": {"rmse": "RMSE"}}
+PRIMARY = {"clasificacion": {"roc_auc": "ROC-AUC", "pr_auc": "PR-AUC (precisión promedio)", "balanced_accuracy": "Exactitud balanceada (umbral fijo interno)"},
+           "regresion": {"rmse": "RMSE", "mae": "MAE"}}
+SAMPLERS = {"tpe": "TPE (Tree-structured Parzen Estimator)", "random": "Aleatorio", "grid": "Grilla (sólo espacios discretos pequeños)"}
+PRUNERS = {"none": "Sin poda", "median": "Mediana (MedianPruner)"}
+TRIAL_CATCH = (ValueError, ArithmeticError, np.linalg.LinAlgError)
+
+
+class StudyConflict(Exception):
+    """Estudio persistente existente sin reanudación solicitada, o con configuración distinta."""
 
 
 class Cancelled(Exception):
@@ -44,10 +52,36 @@ class NotEvaluableRun(Exception):
 
 
 # --------------------------------------------------------------------------- métricas
-def inner_metric(task: str, metric: str, y, s) -> float:
+def inner_metric(task: str, metric: str, y, s, has_proba: bool = True) -> float:
     if task == "clasificacion":
+        if metric == "balanced_accuracy":     # umbral fijo y declarado: 0,5 (probabilidad) o 0 (función de decisión)
+            return float(balanced_accuracy_score(y, (np.asarray(s) >= (0.5 if has_proba else 0.0)).astype(int)))
         return float(roc_auc_score(y, s) if metric == "roc_auc" else average_precision_score(y, s))
+    if metric == "mae":
+        return float(mean_absolute_error(y, s))
     return float(np.sqrt(mean_squared_error(y, s)))
+
+
+def make_sampler(name: str, seed: int, sp: list[dict] | None = None):
+    if name == "random":
+        return optuna.samplers.RandomSampler(seed=seed)
+    if name == "grid":
+        from ml.nested.spaces import grid_space
+        grid, why = grid_space(sp or [])
+        if grid is None:
+            raise ValueError(f"GridSampler incompatible: {why}")
+        return optuna.samplers.GridSampler(grid, seed=seed)
+    if name != "tpe":
+        raise ValueError(f"Sampler desconocido: {name}")
+    return optuna.samplers.TPESampler(seed=seed)
+
+
+def make_pruner(name: str, min_trials: int = 5, warmup: int = 0):
+    if name == "median":
+        return optuna.pruners.MedianPruner(n_startup_trials=int(min_trials), n_warmup_steps=int(warmup))
+    if name not in (None, "none"):
+        raise ValueError(f"Pruner desconocido: {name}")
+    return optuna.pruners.NopPruner()
 
 
 def choose_threshold(y: np.ndarray, s: np.ndarray, rule: str, recall_min: float) -> tuple[float, str]:
@@ -110,7 +144,12 @@ def aggregate(values: list[float]) -> dict:
 def run_nested(tab: NestedTable, plan: dict, models: list[str], *, trials: int, seed: int, primary_metric: str,
                threshold_rule: str = "balanced_accuracy", recall_min: float = 0.7, n_jobs: int = 1, time_budget_s: float | None = None,
                cancel_check: Callable[[], bool] = lambda: False, emit: Callable[[dict], None] = lambda e: None,
-               permutation: bool = True, model_factory: Callable = make) -> dict:
+               permutation: bool = True, model_factory: Callable = make, options: dict | None = None) -> dict:
+    """``options`` (Fase 7): sampler (tpe|random|grid), pruner (none|median), pruner_min_trials, pruner_warmup,
+    space_overrides ({param: …} o {modelo: {param: …}}), storage (URL de Optuna), study_name (fn(modelo, k, versión) → str),
+    study_config (dict comparado al reanudar) y resume (bool)."""
+    opt = {"sampler": "tpe", "pruner": "none", "pruner_min_trials": 5, "pruner_warmup": 0, "space_overrides": None, "storage": None,
+           "study_name": None, "study_config": {}, "resume": False, **(options or {})}
     task = tab.task
     if primary_metric not in PRIMARY[task]:
         raise ValueError(f"Métrica primaria «{primary_metric}» no válida para {task}")
@@ -150,7 +189,7 @@ def run_nested(tab: NestedTable, plan: dict, models: list[str], *, trials: int, 
             try:
                 for s in outer:
                     rec["pliegues"].append(_outer_fold(tab, X, y, meta, s, inner[s.fold], m, trials, seed, primary_metric, direction,
-                                                       threshold_rule, recall_min, n_jobs, permutation, model_factory, tick, done, emit))
+                                                       threshold_rule, recall_min, n_jobs, permutation, model_factory, tick, done, emit, opt))
                 rec["estado"] = "completado"
             except NotEvaluableError as e:
                 rec["estado"], rec["motivo"] = "no_evaluable", str(e)
@@ -169,34 +208,127 @@ def run_nested(tab: NestedTable, plan: dict, models: list[str], *, trials: int, 
     return results
 
 
-def _outer_fold(tab, X, y, meta, s, ins, m, trials, seed, metric, direction, rule, recall_min, n_jobs, permutation, factory, tick, done, emit):
+def _overrides_for(opt: dict, m: str, task: str):
+    ov = opt.get("space_overrides")
+    if not ov:
+        return None
+    from ml.nested.models import MODELS
+    if set(ov) <= set(MODELS[task]):
+        return ov.get(m)
+    return ov
+
+
+def _open_study(opt, m, k, sv, direction, sampler, pruner, metric, seed):
+    import json as _j
+    if not opt.get("storage"):
+        return optuna.create_study(direction=direction, sampler=sampler, pruner=pruner), False
+    name = opt["study_name"](m, k, sv)
+    cfg = _j.loads(_j.dumps({**opt.get("study_config", {}), "modelo": m, "externo": k, "space_version": sv, "sampler": opt["sampler"],
+                             "pruner": opt["pruner"], "pruner_min_trials": opt["pruner_min_trials"], "pruner_warmup": opt["pruner_warmup"],
+                             "metrica": metric, "direccion": direction, "semilla": seed, "internos": 3}, sort_keys=True, default=str))
+    exists = name in optuna.study.get_all_study_names(opt["storage"])
+    if exists and not opt.get("resume"):
+        raise StudyConflict(f"El estudio «{name}» ya existe: active «reanudar» para continuarlo o cambie la semilla/configuración")
+    study = optuna.create_study(study_name=name, storage=opt["storage"], direction=direction, sampler=sampler, pruner=pruner, load_if_exists=True)
+    if exists:
+        if study.user_attrs.get("config") != cfg:
+            diff = sorted(k2 for k2 in set(cfg) | set(study.user_attrs.get("config") or {}) if cfg.get(k2) != (study.user_attrs.get("config") or {}).get(k2))
+            raise StudyConflict(f"La configuración del estudio «{name}» no coincide con la solicitada (difiere en: {', '.join(diff)}); no se reanuda")
+    else:
+        study.set_user_attr("config", cfg)
+    return study, exists
+
+
+def _trial_rows(study) -> tuple[list[dict], dict]:
+    from ml.nested.spaces import to_model_params
+    rows, cnt = [], {"COMPLETE": 0, "PRUNED": 0, "FAIL": 0}
+    for t in study.trials:
+        st = t.state.name
+        if st in cnt:
+            cnt[st] += 1
+        rows.append({"ensayo": t.number + 1, "estado": st, "valor": t.value if st == "COMPLETE" else None,
+                     "duracion_s": round(t.duration.total_seconds(), 3) if t.duration else None, "parametros_crudos": dict(t.params),
+                     "parametros": to_model_params(dict(t.params)), "valores_internos": t.user_attrs.get("valores_internos"),
+                     "intermedios": {str(s): float(v) for s, v in t.intermediate_values.items()}, "error": t.user_attrs.get("error"),
+                     "inicio": t.datetime_start.isoformat() if t.datetime_start else None})
+    return rows, cnt
+
+
+def _importance(study, seed) -> dict:
+    comp = [t for t in study.trials if t.state.name == "COMPLETE"]
+    if len(comp) < 2:
+        return {"valores": None, "motivo": "Se necesitan al menos 2 trials completos para estimar importancias.", "n_trials": len(comp)}
+    if np.ptp([t.value for t in comp]) == 0:
+        return {"valores": None, "motivo": "Los trials completos tienen el mismo valor: no hay variación que atribuir.", "n_trials": len(comp)}
+    try:
+        from optuna.importance import FanovaImportanceEvaluator, get_param_importances
+        imp = get_param_importances(study, evaluator=FanovaImportanceEvaluator(seed=seed))
+        if not imp:
+            return {"valores": None, "motivo": "Sin parámetros comunes que varíen entre trials completos.", "n_trials": len(comp)}
+        return {"valores": {k: float(v) for k, v in imp.items()}, "metodo": "fANOVA (optuna.importance)", "n_trials": len(comp)}
+    except Exception as e:  # noqa: BLE001
+        return {"valores": None, "motivo": f"Importancia no calculable: {type(e).__name__}: {str(e)[:200]}", "n_trials": len(comp)}
+
+
+def _outer_fold(tab, X, y, meta, s, ins, m, trials, seed, metric, direction, rule, recall_min, n_jobs, permutation, factory, tick, done, emit, opt=None):
+    from ml.nested import spaces as SP
+    opt = opt or {"sampler": "tpe", "pruner": "none", "pruner_min_trials": 5, "pruner_warmup": 0}
     task = tab.task
     k = s.fold
     t_fold = time.time()
     tr, va = s.train_idx, s.val_idx
     Xtr, ytr, mtr = X.iloc[tr], y[tr], meta.iloc[tr]
     Xva, yva, mva = X.iloc[va], y[va], meta.iloc[va]
-    trial_log = []
+    ov = _overrides_for(opt, m, task)
+    sp = SP.spec(task, m, ov)
+    sv = SP.space_version(task, m, ov)
+    use_pruner = opt.get("pruner") == "median"
 
     def objective(trial):
-        params = suggest(trial, m, task)
+        params = SP.to_model_params(SP.suggest_from(trial, sp))
+        emit({"tipo": "trial", "event": "trial_started", "modelo": m, "externo": k, "trial": trial.number + 1})
         vals = []
-        for i in ins:
+        for j, i in enumerate(ins):
             tick("optimizando", modelo=m, externo=k, interno=i.fold, ensayo=trial.number + 1, ensayos=trials,
                  mejor_interno=_best(trial.study))
-            c = factory(m, task, params, seed, n_jobs, tab.persist_feature).fit(Xtr.iloc[i.train_idx], ytr[i.train_idx], mtr.iloc[i.train_idx])
-            xv = Xtr.iloc[i.val_idx]
-            out = c.score(xv) if task == "clasificacion" else c.predict(xv)
-            vals.append(inner_metric(task, metric, ytr[i.val_idx], out))
+            try:
+                c = factory(m, task, params, seed, n_jobs, tab.persist_feature).fit(Xtr.iloc[i.train_idx], ytr[i.train_idx], mtr.iloc[i.train_idx])
+                xv = Xtr.iloc[i.val_idx]
+                out = c.score(xv) if task == "clasificacion" else c.predict(xv)
+                vals.append(inner_metric(task, metric, ytr[i.val_idx], out, getattr(c, "has_proba", True)))
+            except TRIAL_CATCH as e:
+                trial.set_user_attr("error", f"{type(e).__name__}: {str(e)[:300]}")
+                done[0] += len(ins) - j
+                raise
             done[0] += 1
-        v = float(np.mean(vals))
-        trial_log.append({"ensayo": trial.number + 1, "valor": v, "valores_internos": vals, "parametros": params})
-        return v
+            emit({"tipo": "trial", "event": "inner_fold_finished", "modelo": m, "externo": k, "trial": trial.number + 1, "inner_fold": j + 1,
+                  "valor_interno": vals[-1]})
+            trial.set_user_attr("valores_internos", vals)
+            if use_pruner:
+                trial.report(float(np.mean(vals)), step=j)
+                if trial.should_prune():
+                    done[0] += len(ins) - j - 1
+                    raise optuna.TrialPruned()
+        return float(np.mean(vals))
 
-    study = optuna.create_study(direction=direction, sampler=optuna.samplers.TPESampler(seed=seed + 1000 * k))
+    def on_trial(study, ft):
+        emit({"tipo": "trial", "event": "trial_finished", "modelo": m, "externo": k, "trial": ft.number + 1, "estado": ft.state.name,
+              "valor_interno": ft.value if ft.state.name == "COMPLETE" else None,
+              "duracion_s": round(ft.duration.total_seconds(), 3) if ft.duration else None})
+
+    sseed = seed + 1000 * k
+    study, resumed = _open_study(opt, m, k, sv, direction, make_sampler(opt.get("sampler", "tpe"), sseed, sp),
+                                 make_pruner(opt.get("pruner"), opt.get("pruner_min_trials", 5), opt.get("pruner_warmup", 0)), metric, seed)
     tick("preparando datos", modelo=m, externo=k)
-    study.optimize(objective, n_trials=trials, catch=())
-    best_params = suggest(optuna.trial.FixedTrial(study.best_params), m, task)
+    finished = sum(1 for t in study.trials if t.state.is_finished())
+    remaining = max(0, trials - finished)
+    done[0] += (trials - remaining) * len(ins)
+    if remaining:
+        study.optimize(objective, n_trials=remaining, catch=TRIAL_CATCH, callbacks=[on_trial])
+    trial_log, counts = _trial_rows(study)
+    if counts["COMPLETE"] == 0:
+        raise NotEvaluableError(f"pliegue externo {k}: ningún trial completo ({counts['PRUNED']} podados, {counts['FAIL']} fallidos)")
+    best_params = SP.to_model_params(dict(study.best_trial.params))
     emit({"tipo": "mejores_parametros", "modelo": m, "externo": k, "parametros": best_params, "valor_interno": study.best_value})
     thr, thr_info = None, None
     if task == "clasificacion":
@@ -212,28 +344,39 @@ def _outer_fold(tab, X, y, meta, s, ins, m, trials, seed, metric, direction, rul
     cand = factory(m, task, best_params, seed, n_jobs, tab.persist_feature).fit(Xtr, ytr, mtr)
     done[0] += 1
     tick("evaluando outer_val", modelo=m, externo=k)
+    ids = {"fecha": mva["date"].dt.strftime("%Y-%m-%d"), "fecha_objetivo": mva["target_date"].dt.strftime("%Y-%m-%d"),
+           "estacion": mva["station_code"].to_numpy(), "y": yva}
     if task == "clasificacion":
         sc = cand.score(Xva)                                 # única predicción de outer_val
         mets = class_metrics(yva, sc, thr, cand.calibrated)
-        base = _class_baselines(tab, tr, va, ytr, yva, thr)
-        preds = pd.DataFrame({"fecha": mva["date"].dt.strftime("%Y-%m-%d"), "estacion": mva["station_code"].to_numpy(), "y": yva, "puntaje": sc,
-                              "prediccion": (sc >= thr).astype(int)})
+        base, pers_row, clim_row = _class_baselines(tab, tr, va, ytr, yva, thr)
+        preds = pd.DataFrame({**ids, "puntaje": sc, "prediccion": (sc >= thr).astype(int), "persistencia": pers_row, "climatologia": clim_row})
     else:
         pr = cand.predict(Xva)
         mets = reg_metrics(yva, pr)
-        base = _reg_baselines(tab, tr, va, ytr, yva, mets)
-        preds = pd.DataFrame({"fecha": mva["date"].dt.strftime("%Y-%m-%d"), "estacion": mva["station_code"].to_numpy(), "y": yva, "prediccion": pr})
+        base, pers_row, clim_row = _reg_baselines(tab, tr, va, ytr, yva, mets)
+        preds = pd.DataFrame({**ids, "prediccion": pr, "persistencia": pers_row, "climatologia": clim_row})
         mets["errores"] = _error_breakdown(mva, yva, pr, ytr)
     tick("explicabilidad (post-evaluación)", modelo=m, externo=k)
     imp = {"intrinseca": cand.intrinsic_importance()}
     if permutation:
         imp["permutacion"] = _permutation(cand, Xva, yva, task, metric, seed)
     fold = {"pliegue": k, **s.describe(), "mejores_parametros": best_params, "mejor_valor_interno": float(study.best_value),
-            "metrica_interna": metric, "ensayos": trial_log, "umbral": thr, "criterio_umbral": thr_info, "metricas": mets,
+            "metrica_interna": metric, "ensayos": trial_log, "conteo_estados": counts, "mejor_ensayo": study.best_trial.number + 1,
+            "estudio": {"nombre": study.study_name if opt.get("storage") else None, "reanudado": resumed, "version_espacio": sv,
+                        "sampler": opt.get("sampler", "tpe"), "pruner": opt.get("pruner", "none"), "semilla_sampler": sseed,
+                        "espacio": SP.describe(task, m, ov)},
+            "importancia_hiperparametros": _importance(study, seed),
+            "umbral": thr, "criterio_umbral": thr_info,
+            "origen_umbral": "predicciones OOF internas (fijado antes de evaluar outer_val)" if thr is not None else None,
+            "tipo_puntaje": ("probabilidad" if cand.has_proba else "puntaje de decisión (no probabilístico)") if task == "clasificacion" else None,
+            "probabilidad_calibrada": bool(cand.calibrated) if task == "clasificacion" else None,
+            "horizonte": tab.horizon, "metricas": mets,
             "referencias": base, "importancia": imp, "predicciones": preds.to_dict("records"),
             "duracion_s": round(time.time() - t_fold, 1), "_modelo": cand}
-    emit({"tipo": "externo_fin", "modelo": m, "externo": k, "metricas": {kk: v for kk, v in mets.items() if not isinstance(v, (dict, list))},
-          "parametros": best_params, "duracion_s": fold["duracion_s"]})
+    # Sólo el estado: las métricas de outer_val quedan en results.json y se muestran al terminar toda la ejecución.
+    emit({"tipo": "externo_fin", "event": "outer_fold_evaluated", "modelo": m, "externo": k, "estado": "evaluado",
+          "parametros": best_params, "conteo_estados": counts, "duracion_s": fold["duracion_s"]})
     return fold
 
 
@@ -257,7 +400,7 @@ def _class_baselines(tab, tr, va, ytr, yva, thr):
     clim = np.array([prev.get((a, b), glob) for a, b in zip(mva["station_code"], mva["season"])])
     out["climatologia"] = {"roc_auc": float(roc_auc_score(yva, clim)) if np.ptp(clim) > 0 else None,
                            "pr_auc": float(average_precision_score(yva, clim)), "nota": "prevalencia por estación y mes en outer_train"}
-    return out
+    return out, ps, clim
 
 
 def _reg_baselines(tab, tr, va, ytr, yva, mets):
@@ -269,7 +412,7 @@ def _reg_baselines(tab, tr, va, ytr, yva, mets):
     out = {"persistencia": reg_metrics(yva, pers), "climatologia": {**reg_metrics(yva, clim), "nota": "media por estación y mes en outer_train"}}
     for k in ("persistencia", "climatologia"):
         out[k]["skill_rmse"] = float(1 - mets["rmse"] / out[k]["rmse"]) if out[k]["rmse"] > 0 else None
-    return out
+    return out, pers, clim
 
 
 def _error_breakdown(mva, y, pred, ytr) -> dict:
@@ -283,7 +426,8 @@ def _error_breakdown(mva, y, pred, ytr) -> dict:
 def _permutation(cand, Xva, yva, task, metric, seed, repeats: int = 3) -> dict:
     rng = np.random.default_rng(seed)
     f = (lambda X: cand.score(X)) if task == "clasificacion" else (lambda X: cand.predict(X))
-    base = inner_metric(task, metric, yva, f(Xva))
+    hp = getattr(cand, "has_proba", True)
+    base = inner_metric(task, metric, yva, f(Xva), hp)
     sign = 1 if task == "clasificacion" else -1      # importancia = degradación de la métrica
     out = {}
     for col in Xva.columns:
@@ -291,7 +435,7 @@ def _permutation(cand, Xva, yva, task, metric, seed, repeats: int = 3) -> dict:
         for _ in range(repeats):
             Xp = Xva.copy()
             Xp[col] = rng.permutation(Xp[col].to_numpy())
-            drops.append(sign * (base - inner_metric(task, metric, yva, f(Xp))))
+            drops.append(sign * (base - inner_metric(task, metric, yva, f(Xp), hp)))
         out[col] = float(np.mean(drops))
     return {"tipo": f"permutación en outer_val ({repeats} repeticiones; degradación de {metric})", "valores": out}
 

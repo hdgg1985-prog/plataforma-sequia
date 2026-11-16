@@ -23,6 +23,7 @@ powershell -ExecutionPolicy Bypass -File scripts\iniciar.ps1
 
 Abrir http://localhost:8502 (frontend) y http://127.0.0.1:8010/docs (API) si se inició con `scripts\iniciar.ps1` (en Docker: 8501 y 8000). Para compartir por internet con acceso directo de invitado: `scripts\compartir.ps1` (ver `docs/04_manuales.md`). Usuario `superadmin`;
 contraseña en `.env` (`INITIAL_ADMIN_PASSWORD`). Detener: `scripts\detener.ps1`.
+La aplicación opera **sólo con datos reales**: la semilla sintética (`--semilla`) queda oculta y bloqueada salvo `ALLOW_SYNTHETIC=1` (pruebas).
 Docker: `docker compose --env-file .env up -d --build`.
 
 ## Estructura
@@ -55,5 +56,14 @@ plataforma_hidrica/
 | [docs/05_resultados.md](docs/05_resultados.md) | Resultados reales de los experimentos y de las pruebas automatizadas |
 | [docs/06_limitaciones.md](docs/06_limitaciones.md) | Limitaciones, funciones no verificadas y recomendaciones |
 | [docs/07_modulo_imagenes.md](docs/07_modulo_imagenes.md) | Módulo «Datos e imágenes»: carga segura, metadatos, grupos sin fuga, estadística descriptiva |
+| [docs/08_entrenamiento_anidado.md](docs/08_entrenamiento_anidado.md) | Entrenamiento con validación cruzada anidada temporal 5 × 3, CLI `ml.nested.cli`, monitoreo y reportes |
+| [docs/16_analisis_sensibilidad.md](docs/16_analisis_sensibilidad.md) | Sensibilidad a la fuente de datos: CHIRPS + ERA5 vs NASA POWER vs ERA5 (todos con ONI), mismos 5 algoritmos, calificados contra ANA con Diebold–Mariano, bootstrap y Holm |
+| [docs/15_validacion_fuentes_ana.md](docs/15_validacion_fuentes_ana.md) | Datos de ANA (`importar-ana`), validación de NASA POWER / CHIRPS / ERA5 / GloFAS contra pluviómetros y caudales observados, y elección del dataset principal |
+| [docs/14_datasets_publicos.md](docs/14_datasets_publicos.md) | Datasets públicos multifuente: CHIRPS v2.0, ERA5 (Open-Meteo), caudal GloFAS v4, Niño 1+2/SOI/PDO; comando `importar-multifuente` |
+| [docs/13_optimizacion_optuna.md](docs/13_optimizacion_optuna.md) | Optimización con Optuna (Fase 7): TPE/Random/Grid, MedianPruner, espacios acotables versionados, estudios persistentes y reanudables, eventos y figuras internas |
+| [docs/12_inferencia_individual.md](docs/12_inferencia_individual.md) | Inferencia individual (Fase 6): releases firmados, reglas de severidad versionadas, aplicabilidad, incertidumbre, SHAP local, ficha |
+| [docs/11_reportes_v2.md](docs/11_reportes_v2.md) | Reportes v2 (Fase 5): operacional, gestión y técnico desde ejecuciones guardadas; PDF/DOCX/XLSX con figuras a 600 ppp efectivos |
+| [docs/10_explicabilidad_imagenes.md](docs/10_explicabilidad_imagenes.md) | Explicabilidad de imágenes (Fase 4): puerta de compatibilidad, Grad-CAM++, atención real, máscaras; rama opcional `requirements-vision.txt` |
+| [docs/09_evaluacion_anidada.md](docs/09_evaluacion_anidada.md) | Evaluación (Fase 3) desde predicciones guardadas: integridad, métricas, Friedman/Wilcoxon-Holm, Diebold–Mariano HAC, bootstrap por bloques |
 
 > Las alertas de esta plataforma son de apoyo a la decisión y **no sustituyen** los avisos oficiales de SENAMHI, ANA o INDECI.

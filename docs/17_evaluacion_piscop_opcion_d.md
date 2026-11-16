@@ -26,12 +26,16 @@ Los resultados (con datos derivados de ANA, sólo uso interno) están en `artifa
 | Entrenamiento B y D (8 experimentos, configuración de producción) | `entrenar_b_d.py` | experimentos 14–21 |
 | Comparación contra SPI-3 PISCOp, DM + Holm | `comparar_b_d.py`, `complemento_h1.py` | `comparacion/` |
 
-## Candidatos de la opción D (no promovidos)
+## Modelos de la opción D en producción (promovidos el 2026-11-16)
 
-| Tarea | Experimento | Versión de modelo | Algoritmo ganador |
-|---|---|---|---|
-| Regresión SPI-3, h = 1 | 15 | 70 | Votación ponderada |
-| Clasificación de sequía, h = 1 | 19 | 88 | SVM (RBF) |
+| Tarea | Experimento | Versión de modelo | Algoritmo ganador | Reemplaza a (archivada) |
+|---|---|---|---|---|
+| Regresión SPI-3, h = 1 | 15 | 70 | Votación ponderada | versión 18 (SVM, NASA POWER) |
+| Clasificación de sequía, h = 1 | 19 | 88 | SVM (RBF) | versión 33 (SVM, NASA POWER) |
+
+Los horizontes 3 y 6 siguen con los modelos de NASA POWER (versiones 28 y 58). Para volver atrás: Monitoreo →
+reversión (rollback) de la tarea y horizonte. Los releases de «Inferencia individual trazable» son un paso aparte
+y todavía apuntan a los modelos de NASA POWER.
 
 Entrada = versión 6 «CHIRPS + NASA POWER + ONI – La Libertad»; objetivo = versión 7
 «PISCOp v3.0 + NASA POWER + ONI – La Libertad». Ninguna es el dataset activo.
@@ -64,7 +68,7 @@ Cada año, con el nuevo recorte mensual de PISCOp en CSV (`month, grid_latitude,
 
 ## Pendiente de decisión
 
-* Promover las versiones 70 y 88 (requiere reiniciar el aplicativo para que la API cargue el código nuevo).
+* Registrar releases de las versiones 70 y 88 para la inferencia individual trazable.
 * Rotular los horizontes 3 y 6 como «experimental».
 * Actualizar el artículo con esta evaluación.
 * Descargar los meses de 2025 de CHIRPS y NASA POWER.

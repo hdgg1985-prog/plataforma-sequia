@@ -48,21 +48,47 @@ def truth_version(db: Session, dv):
     return None
 
 
+_spi_cache: dict[tuple, tuple] = {}
+
+
 def monitoring_spi(db: Session, dv) -> tuple[pd.DataFrame, object, pd.Timestamp | None]:
     """SPI de monitoreo del dashboard: la «verdad» (p. ej. PISCOp) en los meses que cubre y el dataset activo sólo en
     los meses posteriores, marcados como PROVISIONALES. Cada fuente se estandariza con su propia climatología
-    (1991–2020), de modo que se empalman índices comparables y no lluvias de escalas distintas."""
+    (1991–2020), de modo que se empalman índices comparables y no lluvias de escalas distintas.
+    Las versiones de dataset son inmutables: el resultado se guarda en memoria por (versión activa, versión verdad)."""
+    tv = truth_version(db, dv)
+    key = (dv.id, tv.id if tv is not None else None)
+    if key not in _spi_cache:
+        spi, t_end = _monitoring_spi(db, dv, tv)
+        _spi_cache.clear()
+        _spi_cache[key] = (spi, t_end)
+    spi, t_end = _spi_cache[key]
+    return spi.copy(), tv, t_end
+
+
+def warm_dashboard_cache() -> None:
+    """Precalcula el SPI del dashboard al iniciar la API (en segundo plano) para que la primera visita sea rápida."""
+    from backend.core.database import session_scope
+    try:
+        with session_scope() as db:
+            dv = active_version(db)
+            if dv is not None:
+                monitoring_spi(db, dv)
+    except Exception:  # noqa: BLE001 – sólo es una optimización
+        pass
+
+
+def _monitoring_spi(db: Session, dv, tv) -> tuple[pd.DataFrame, pd.Timestamp | None]:
     obs = load_observations(db, dv.id)
     spi = reference_spi(obs).assign(fuente=_short(dv.dataset.name), provisional=False)
-    tv = truth_version(db, dv)
     if tv is None:
-        return spi, None, None
+        return spi, None
     t = reference_spi(load_observations(db, tv.id))
     t = t[t["station_code"].isin(obs["station_code"].unique())]
     t_end = t.dropna(subset=["spi3"])["date"].max()
     t = t[t["date"] <= t_end].assign(fuente=_short(tv.dataset.name), provisional=False)
     recent = spi[spi["date"] > t_end].assign(provisional=True)
-    return pd.concat([t, recent], ignore_index=True).sort_values(["station_code", "date"]), tv, t_end
+    return pd.concat([t, recent], ignore_index=True).sort_values(["station_code", "date"]), t_end
 
 
 @router.get("/dashboard")

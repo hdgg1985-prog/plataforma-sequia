@@ -55,6 +55,9 @@ async def lifespan(_app):
             log.warning("Ejecuciones anidadas huérfanas marcadas como fallidas al iniciar")
     except Exception:  # noqa: BLE001
         log.exception("No se pudo recuperar ejecuciones anidadas")
+    import threading
+    from backend.api.system import warm_dashboard_cache
+    threading.Thread(target=warm_dashboard_cache, name="precalculo-dashboard", daemon=True).start()
     yield
     try:
         from backend.services import nested as nested_svc

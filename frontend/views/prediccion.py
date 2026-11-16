@@ -58,14 +58,22 @@ def render() -> None:
         from frontend.views import inferencia_individual
         inferencia_individual.render()
         return
-    if api.can("prediccion:ejecutar"):
+    try:   # sólo se ofrecen las tareas y horizontes con un modelo en producción
+        disp = api.get("/predictions/available")
+    except api.ApiError:
+        disp = []
+    opciones = [(d["tarea"], int(d["horizonte"])) for d in disp]
+    etiqueta = lambda o: (f"SPI-3 a {o[1]} mes{'es' if o[1] > 1 else ''} (con probabilidad de sequía indicativa)" if o[0] == "regresion"
+                          else f"Probabilidad de sequía a {o[1]} mes{'es' if o[1] > 1 else ''}")
+    if api.can("prediccion:ejecutar") and not opciones:
+        st.info("No hay modelos en producción para pronosticar.")
+    if api.can("prediccion:ejecutar") and opciones:
         t1, t2 = st.tabs(["Individual", "Por lotes"])
         with t1, st.form("pred1"):
-            c1, c2, c3, c4 = st.columns(4)
+            c1, c2, c3 = st.columns(3)
             stn = c1.selectbox("Punto", [s["code"] for s in sts], format_func=lambda c: f"{c} – {next(s['name'] for s in sts if s['code'] == c)}")
             ref = c2.date_input("Mes de referencia", pd.Timestamp(last) if last else pd.Timestamp("2024-12-01"))
-            task = c3.selectbox("Tarea", ["regresion", "clasificacion"])
-            h = c4.selectbox("Horizonte (meses)", [1, 2, 3, 6])
+            task, h = c3.selectbox("Pronóstico", opciones, format_func=etiqueta)
             go = st.form_submit_button("Predecir", type="primary")
         if go:
             try:
@@ -77,9 +85,7 @@ def render() -> None:
             except api.ApiError as e:
                 api.show_error(e)
         with t2:
-            c1, c2, c3 = st.columns(3)
-            task_b = c1.selectbox("Tarea", ["regresion", "clasificacion"], key="tb")
-            h_b = c2.selectbox("Horizonte", [1, 2, 3, 6], key="hb")
+            task_b, h_b = st.selectbox("Pronóstico", opciones, format_func=etiqueta, key="tb")
             st.caption("Sin archivo: pronostica todos los puntos para el último mes disponible. Con archivo CSV/Excel: columnas station_code, ref_date.")
             f = st.file_uploader("Archivo de lote (opcional)", type=["csv", "xlsx"])
             if st.button("Ejecutar lote"):

@@ -149,6 +149,12 @@ def retire(body: RollbackIn, request: Request, p: Principal = Depends(require("m
     return {"mensaje": f"{mv.model.name} v{mv.version} retirado de producción ({body.task}, h = {body.horizon})"}
 
 
+@router.get("/predictions/available")
+def predictions_available(p: Principal = Depends(require("prediccion:ver")), db: Session = Depends(get_db)):
+    """Tareas y horizontes que se pueden pronosticar (con modelo en producción)."""
+    return mlops.available_forecasts(db)
+
+
 @router.get("/deployments")
 def deployments(p: Principal = Depends(require("monitoreo:ver")), db: Session = Depends(get_db)):
     rows = db.execute(select(Deployment).order_by(Deployment.id.desc())).scalars()

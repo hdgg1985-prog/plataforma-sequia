@@ -226,6 +226,14 @@ def retire(db: Session, task: str, horizon: int, user: User, reason: str | None)
     return cur
 
 
+def available_forecasts(db: Session) -> list[dict]:
+    """Tareas y horizontes con un modelo en producción (lo único que se ofrece para pronosticar)."""
+    rows = db.execute(select(ModelVersion).join(MLModel).where(ModelVersion.stage == "produccion")
+                      .order_by(MLModel.task.desc(), MLModel.horizon)).scalars().all()
+    return [{"tarea": mv.model.task, "horizonte": mv.model.horizon, "modelo": mv.model.name, "version_id": mv.id,
+             **data_label(db, mv)} for mv in rows]
+
+
 # ------------------------------------------------------------------ inferencia
 def _bundle_for(db: Session, task: str, horizon: int):
     mv = production_version(db, task, horizon)

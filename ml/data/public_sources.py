@@ -60,6 +60,15 @@ def fetch_power_point(lat: float, lon: float, start: int, end: int, raw_dir: Pat
     payload = r.json()
     raw_dir.mkdir(parents=True, exist_ok=True)
     (raw_dir / f"power_{code}.json").write_text(json.dumps(payload), encoding="utf-8")
+    df = power_payload_to_df(payload, code)
+    meta = {"url": r.url, "grid_elevation_m": payload["geometry"]["coordinates"][2],
+            "units": payload.get("parameters", {}),
+            "downloaded_at": datetime.now(timezone.utc).isoformat()}
+    return df, meta
+
+
+def power_payload_to_df(payload: dict, code: str) -> pd.DataFrame:
+    """Respuesta JSON mensual de NASA POWER (descargada o en caché) → tabla canónica de un punto."""
     fill = payload.get("header", {}).get("fill_value", -999.0)
     pdata = payload["properties"]["parameter"]
     records: dict[str, dict] = {}
@@ -75,10 +84,7 @@ def fetch_power_point(lat: float, lon: float, start: int, end: int, raw_dir: Pat
     days = df["date"].apply(lambda d: calendar.monthrange(d.year, d.month)[1])
     df["precip_mm"] = (df["precip_mm"] * days).round(2)
     df.insert(0, "station_code", code)
-    meta = {"url": r.url, "grid_elevation_m": payload["geometry"]["coordinates"][2],
-            "units": payload.get("parameters", {}),
-            "downloaded_at": datetime.now(timezone.utc).isoformat()}
-    return df, meta
+    return df
 
 
 def fetch_oni(raw_dir: Path, timeout: int = 60) -> pd.DataFrame:

@@ -4,6 +4,7 @@ Ejecutar:  streamlit run frontend/app.py
 """
 from __future__ import annotations
 
+import os
 import sys
 from pathlib import Path
 
@@ -74,6 +75,12 @@ def try_guest() -> bool:
     return True
 
 
+def show_image_modules() -> bool:
+    """«Datos e imágenes» y «Explicabilidad de imágenes» están ocultos del menú salvo SHOW_IMAGE_MODULES=1.
+    Sólo se ocultan en la interfaz: el código, la API y los datos de imágenes se conservan."""
+    return os.environ.get("SHOW_IMAGE_MODULES", "0").strip().lower() in ("1", "true", "si", "sí")
+
+
 def main() -> None:
     if "token" not in st.session_state and not try_guest():
         login_view()
@@ -88,11 +95,12 @@ def main() -> None:
         perfil.render(force=True)
         return
     pages = {"General": [st.Page(dashboard.render, title="Dashboard", icon="📊", url_path="dashboard", default=True)]}
-    if api.can("datos:ver") or api.can("eda:ver") or api.can("imagenes:ver"):
+    images = show_image_modules() and api.can("imagenes:ver")
+    if api.can("datos:ver") or api.can("eda:ver") or images:
         pages["Datos"] = []
         if api.can("datos:ver"):
             pages["Datos"].append(st.Page(datos.render, title="Gestión de datos", icon="🗂️", url_path="datos"))
-        if api.can("imagenes:ver"):
+        if images:
             pages["Datos"].append(st.Page(imagenes.render, title="Datos e imágenes", icon="🖼️", url_path="imagenes"))
             pages["Datos"].append(st.Page(explicabilidad_imagenes.render, title="Explicabilidad de imágenes", icon="🔬", url_path="explicabilidad-imagenes"))
         if api.can("eda:ver"):

@@ -9,6 +9,16 @@ import streamlit as st
 from frontend.components import api, ui
 from reporting.builder import Tabla
 
+ALGORITMOS = [
+    ("Random Forest", "individual"),
+    ("XGBoost", "individual"),
+    ("Máquina de vectores de soporte (SVM, RBF)", "individual"),
+    ("Stacking temporal", "híbrido"),
+    ("Votación ponderada", "híbrido"),
+]
+ALGORITMOS_MD = ("**Se entrenan automáticamente los 5 algoritmos** y se elige un ganador por validación cruzada:\n\n"
+                 + "\n".join(f"{i}. {n} ({t})" for i, (n, t) in enumerate(ALGORITMOS, 1)))
+
 
 def render() -> None:
     ui.reset_counters("entrenamiento")
@@ -28,6 +38,7 @@ def render() -> None:
     if api.can("modelos:ejecutar"):
         with st.form("exp"):
             st.subheader("Nuevo experimento")
+            st.markdown(ALGORITMOS_MD)
             c1, c2, c3 = st.columns(3)
             task = c1.selectbox("Tarea", ["regresion", "clasificacion"],
                                 format_func=lambda x: {"regresion": "Regresión: pronóstico de SPI-3", "clasificacion": "Clasificación: sequía (SPI-3 ≤ −1)"}[x])

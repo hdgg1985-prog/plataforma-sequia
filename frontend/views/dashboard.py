@@ -12,7 +12,8 @@ from reporting.builder import Tabla
 def render() -> None:
     ui.reset_counters("dashboard")
     ui.header("📊 Dashboard", "Estado hidroclimático actual, desempeño de modelos y operación del sistema",
-              "Los indicadores se calculan con el dataset activo. El SPI-3 compara la lluvia de los últimos 3 meses con la "
+              "Los indicadores se calculan con la referencia de los modelos en producción (PISCOp) y, en los meses que aún no "
+              "cubre, con el dataset activo (provisional). El SPI-3 compara la lluvia de los últimos 3 meses con la "
               "climatología de referencia: ≤ −1 indica sequía moderada, ≤ −1,5 severa y ≤ −2 extrema.")
     try:
         d = api.get("/dashboard")
@@ -26,6 +27,13 @@ def render() -> None:
         return
     ds = d["dataset"]
     fuente = f"{ds['nombre']} v{ds['version']} – {ds['fuente']}" + (" (SINTÉTICO)" if ds["sintetico"] else "")
+    hs = ds.get("historia")
+    if hs:   # la «verdad» (p. ej. PISCOp) en la historia; el dataset activo sólo en los meses que aún no cubre
+        fuente = f"SPI-3 de {hs['fuente']} hasta {hs['hasta'][:7]}" + (
+            f"; desde {hs['provisional_desde'][:7]}, {hs['provisional_fuente']} (provisional)" if hs.get("provisional_desde") else "")
+        st.caption(f"📌 Historia con **{hs['fuente']}** (la referencia con que se entrena y califica el modelo) hasta "
+                   f"{hs['hasta'][:7]}" + (f"; los meses desde {hs['provisional_desde'][:7]} usan **{hs['provisional_fuente']}** "
+                                           "y son **provisionales** hasta la próxima actualización de PISCOp." if hs.get("provisional_desde") else "."))
     k = d["kpi_sostenibilidad"]
     c = st.columns(5)
     ui.kpi(c[0], "Puntos en sequía (SPI-3 ≤ −1)", f"{k['puntos_en_sequia']} / {k['puntos_total']}", "Último mes disponible")
@@ -44,7 +52,7 @@ def render() -> None:
             ui.figura(F.station_map(cur_f.dropna(subset=["spi3"]).rename(columns={"estacion": "station_code"}), "spi3",
                                     f"SPI-3 por punto – {ds['ultimo_mes'][:7]}", fuente, "SPI-3"), "dash_map")
     with col2:
-        t = cur_f[["estacion", "nombre", "cuenca", "precip_mm", "spi3", "spi12", "categoria"]].round(2)
+        t = cur_f[[c for c in ["estacion", "nombre", "cuenca", "precip_mm", "spi3", "spi12", "categoria", "fuente"] if c in cur_f]].round(2)
         ui.tabla(Tabla(t, "Estado actual por punto de observación", "precipitación mm/mes; SPI adimensional", fuente,
                        f"{int((t['spi3'] <= -1).sum())} de {len(t)} puntos filtrados en sequía según SPI-3.",
                        limitaciones="Indicador de déficit de precipitación; no mide caudales ni almacenamiento."), "dash_estado")

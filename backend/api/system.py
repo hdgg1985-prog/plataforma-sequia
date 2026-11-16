@@ -34,27 +34,64 @@ def _cid(r: Request):
     return getattr(r.state, "correlation_id", None)
 
 
+def _short(name: str) -> str:
+    return name.split(" + ")[0]
+
+
+def truth_version(db: Session, dv):
+    """Dataset «verdad» (objetivo) de los modelos en producción cuando difiere del activo: p. ej. PISCOp en la opción D."""
+    from backend.services import mlops
+    for mv in db.execute(select(ModelVersion).where(ModelVersion.stage == "produccion")).scalars():
+        tv = mlops.model_target_version(db, mv)
+        if tv is not None and tv.dataset_id != dv.dataset_id:
+            return tv
+    return None
+
+
+def monitoring_spi(db: Session, dv) -> tuple[pd.DataFrame, object, pd.Timestamp | None]:
+    """SPI de monitoreo del dashboard: la «verdad» (p. ej. PISCOp) en los meses que cubre y el dataset activo sólo en
+    los meses posteriores, marcados como PROVISIONALES. Cada fuente se estandariza con su propia climatología
+    (1991–2020), de modo que se empalman índices comparables y no lluvias de escalas distintas."""
+    obs = load_observations(db, dv.id)
+    spi = reference_spi(obs).assign(fuente=_short(dv.dataset.name), provisional=False)
+    tv = truth_version(db, dv)
+    if tv is None:
+        return spi, None, None
+    t = reference_spi(load_observations(db, tv.id))
+    t = t[t["station_code"].isin(obs["station_code"].unique())]
+    t_end = t.dropna(subset=["spi3"])["date"].max()
+    t = t[t["date"] <= t_end].assign(fuente=_short(tv.dataset.name), provisional=False)
+    recent = spi[spi["date"] > t_end].assign(provisional=True)
+    return pd.concat([t, recent], ignore_index=True).sort_values(["station_code", "date"]), tv, t_end
+
+
 @router.get("/dashboard")
 def dashboard(p: Principal = Depends(require("dashboard:ver")), db: Session = Depends(get_db)):
     """Información real del sistema; las secciones se filtran según los permisos del usuario."""
     out: dict = {"usuario": p.user.full_name, "roles": p.role_codes, "generado": datetime.now(timezone.utc)}
     dv = active_version(db)
     if dv is not None:
-        obs = load_observations(db, dv.id)
-        spi = reference_spi(obs)
+        spi, tv, t_end = monitoring_spi(db, dv)
         last = spi["date"].max()
         cur = spi[spi["date"] == last]
         sts = {s.code: s for s in db.execute(select(Station)).scalars()}
+        prov = spi.loc[spi["provisional"], "date"]
         out["dataset"] = {"nombre": dv.dataset.name, "version": dv.version, "sintetico": dv.dataset.is_synthetic,
-                          "fuente": dv.dataset.source.institution, "ultimo_mes": str(last.date()), "registros": dv.n_rows}
+                          "fuente": dv.dataset.source.institution, "ultimo_mes": str(last.date()), "registros": dv.n_rows,
+                          "historia": ({"fuente": f"{_short(tv.dataset.name)} (v{tv.version})", "hasta": str(t_end.date()),
+                                        "provisional_desde": str(prov.min().date()) if len(prov) else None,
+                                        "provisional_fuente": _short(dv.dataset.name)} if tv is not None else None)}
         out["estado_actual"] = [{"estacion": r.station_code, "nombre": sts[r.station_code].name, "cuenca": sts[r.station_code].basin,
                                  "region": sts[r.station_code].region_type, "lat": sts[r.station_code].latitude, "lon": sts[r.station_code].longitude,
                                  "precip_mm": None if pd.isna(r.precip_mm) else float(r.precip_mm),
                                  "spi3": None if pd.isna(r.spi3) else float(r.spi3), "spi12": None if pd.isna(r.spi12) else float(r.spi12),
-                                 "categoria": spi_category(r.spi3)} for r in cur.itertuples()]
+                                 "categoria": spi_category(r.spi3), "fuente": r.fuente + (" (provisional)" if r.provisional else ""),
+                                 "provisional": bool(r.provisional)} for r in cur.itertuples()]
         hist = spi.assign(anio=spi["date"].dt.year, seq=(spi["spi3"] <= -1).astype(float).where(spi["spi3"].notna()))
-        out["tendencia_sequia"] = hist.groupby("anio")["seq"].mean().mul(100).round(2).reset_index().rename(columns={"seq": "pct"}).to_dict("records")
-        out["serie_spi3"] = spi[["station_code", "date", "spi3"]].assign(date=lambda d: d["date"].dt.strftime("%Y-%m-%d")).dropna().round(3).to_dict("records")
+        out["tendencia_sequia"] = (hist.groupby("anio").agg(pct=("seq", "mean"), provisional=("provisional", "any")).reset_index()
+                                   .assign(pct=lambda d: d["pct"].mul(100).round(2)).to_dict("records"))
+        out["serie_spi3"] = (spi[["station_code", "date", "spi3", "provisional"]].dropna(subset=["spi3"])
+                             .assign(date=lambda d: d["date"].dt.strftime("%Y-%m-%d"), spi3=lambda d: d["spi3"].round(3)).to_dict("records"))
         out["kpi_sostenibilidad"] = {
             "puntos_en_sequia": int((cur["spi3"] <= -1).sum()), "puntos_total": int(len(cur)),
             "pct_meses_sequia_historico": float(round((spi["spi3"] <= -1).mean() * 100, 2)),
@@ -101,7 +138,9 @@ def dashboard(p: Principal = Depends(require("dashboard:ver")), db: Session = De
     if dv is not None and dv.dataset.is_synthetic:
         alerts.append({"nivel": "aviso", "mensaje": "El dataset activo es SINTÉTICO (semilla): no usar para decisiones."})
     if dv is not None and out.get("kpi_sostenibilidad", {}).get("puntos_en_sequia"):
-        alerts.append({"nivel": "critico", "mensaje": f"{out['kpi_sostenibilidad']['puntos_en_sequia']} punto(s) con SPI-3 ≤ −1 en el último mes."})
+        prov_now = any(r.get("provisional") for r in out.get("estado_actual", []))
+        alerts.append({"nivel": "critico", "mensaje": f"{out['kpi_sostenibilidad']['puntos_en_sequia']} punto(s) con SPI-3 ≤ −1 en el último mes"
+                       + (f" (dato PROVISIONAL de {out['dataset']['historia']['provisional_fuente']})." if prov_now else ".")})
     # Una alerta de deriva ya revisada (results["revision"]) no se repite en el dashboard; una evaluación nueva sí alerta.
     if out.get("ultima_deriva") and out["ultima_deriva"]["alerta"] and not out["ultima_deriva"].get("revision"):
         alerts.append({"nivel": "critico", "mensaje": "La última evaluación de deriva generó alerta: revisar el modelo."})

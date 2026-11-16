@@ -20,7 +20,7 @@ from backend.core.config import get_settings
 from backend.core.database import session_scope
 from backend.models.entities import (Deployment, DatasetVersion, DriftReport, Experiment, Explanation, Hyperparameter,
                                      Job, Metric, MLModel, ModelVersion, Notification, Prediction, Station, User)
-from backend.services.datasets import active_version, load_observations, new_batch_id
+from backend.services.datasets import active_version, latest_version_of, load_observations, new_batch_id
 from ml.algorithms.individual import LABELS
 from ml.inference.predictor import build_rows, load_bundle, predict_rows
 from ml.monitoring.drift import degradation, drift_report
@@ -225,10 +225,33 @@ def _bundle_for(db: Session, task: str, horizon: int):
         raise HTTPException(500, str(e)) from e
 
 
+def model_data_version(db: Session, mv: ModelVersion) -> DatasetVersion | None:
+    """Datos de ENTRADA de un modelo: última versión del dataset con que se entrenó (misma fuente que en el
+    entrenamiento, con los meses nuevos). Si no se puede determinar, el dataset activo."""
+    exp = db.get(Experiment, mv.experiment_id)
+    dv = latest_version_of(db, exp.dataset_version_id) if exp is not None else None
+    return dv or active_version(db)
+
+
+def model_target_version(db: Session, mv: ModelVersion) -> DatasetVersion | None:
+    """Datos del OBJETIVO: la última versión del dataset objetivo si el modelo se entrenó con otra fuente de lluvia
+    para el SPI-3 futuro (config «objetivo_version_id», opción D); si no, los mismos datos de entrada."""
+    exp = db.get(Experiment, mv.experiment_id)
+    tgt = (exp.config or {}).get("objetivo_version_id") if exp is not None else None
+    return (latest_version_of(db, int(tgt)) if tgt else None) or model_data_version(db, mv)
+
+
+def data_label(db: Session, mv: ModelVersion) -> dict:
+    dv, tv = model_data_version(db, mv), model_target_version(db, mv)
+    return {"datos": f"{dv.dataset.name} v{dv.version}" if dv else None,
+            "objetivo": f"SPI-3 de {tv.dataset.name.split(' + ')[0]}" if tv else None,
+            "ultimo_mes": str(dv.date_end) if dv else None}
+
+
 def predict(db: Session, *, user: User, task: str, horizon: int, requests: list[tuple[str, str]], explain: bool,
             correlation_id: str | None, batch: bool = False) -> dict:
     mv, bundle = _bundle_for(db, task, horizon)
-    dv = active_version(db)
+    dv = model_data_version(db, mv)
     if dv is None:
         raise HTTPException(400, "No hay dataset activo")
     obs = load_observations(db, dv.id)
@@ -259,7 +282,8 @@ def predict(db: Session, *, user: User, task: str, horizon: int, requests: list[
                    f"{r['alert_level']} para {r['target_date']} (modelo {mv.model.name} v{mv.version})")
     db.commit()
     update_observed(db)
-    return {"modelo": {"id": mv.id, "nombre": mv.model.name, "version": mv.version, "algoritmo": mv.model.algorithm},
+    return {"modelo": {"id": mv.id, "nombre": mv.model.name, "version": mv.version, "algoritmo": mv.model.algorithm,
+                       **data_label(db, mv)},
             "lote": batch_id, "resultados": results}
 
 
@@ -267,21 +291,31 @@ def _f(v):
     return None if v is None or (isinstance(v, float) and not np.isfinite(v)) else float(v)
 
 
+def observed_spi(db: Session, mv: ModelVersion) -> pd.DataFrame | None:
+    """SPI-3 «observado» para un modelo: datos del objetivo + calculadora SPI del objetivo guardada en su bundle."""
+    tv = model_target_version(db, mv)
+    if tv is None:
+        return None
+    fb = load_bundle(mv.artifact_path, mv.sha256)["feature_builder"]
+    calc = getattr(fb, "spi_obj_", None)
+    if tv.id != (model_data_version(db, mv) or tv).id and calc is None:
+        raise ValueError("El modelo usa otro objetivo pero su bundle no guarda la calculadora SPI del objetivo")
+    return (calc or fb.spi_).transform(load_observations(db, tv.id))[["station_code", "date", "spi3"]]
+
+
 def update_observed(db: Session) -> int:
-    """Completa el SPI-3 observado de predicciones cuyo mes objetivo ya tiene datos (para monitoreo)."""
-    dv = active_version(db)
+    """Completa el SPI-3 observado de predicciones cuyo mes objetivo ya tiene datos (para monitoreo).
+    Se mide contra el OBJETIVO con que se entrenó cada modelo (p. ej. PISCOp en la opción D), con su propio ajuste gamma."""
     pend = db.execute(select(Prediction).where(Prediction.observed.is_(None))).scalars().all()
-    if dv is None or not pend:
+    if not pend:
         return 0
-    obs = load_observations(db, dv.id)
     n = 0
     cache = {}
     for p in pend:
         mv = db.get(ModelVersion, p.model_version_id)
         if mv.id not in cache:
             try:
-                b = load_bundle(mv.artifact_path, mv.sha256)
-                cache[mv.id] = b["feature_builder"].spi_.transform(obs)[["station_code", "date", "spi3"]]
+                cache[mv.id] = observed_spi(db, mv)
             except Exception:  # noqa: BLE001
                 cache[mv.id] = None
         spi = cache[mv.id]
@@ -299,7 +333,7 @@ def update_observed(db: Session) -> int:
 # ------------------------------------------------------------------ monitoreo
 def run_drift(db: Session, task: str, horizon: int) -> DriftReport:
     mv, bundle = _bundle_for(db, task, horizon)
-    dv = active_version(db)
+    dv = model_data_version(db, mv)
     obs = load_observations(db, dv.id)
     tab = bundle["feature_builder"].transform(obs, with_target=False)
     recent = tab[tab["date"] >= pd.Timestamp(bundle["test_start"])]

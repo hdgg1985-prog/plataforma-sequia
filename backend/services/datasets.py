@@ -155,6 +155,15 @@ def synthetic_allowed() -> bool:
     return get_settings().allow_synthetic
 
 
+def latest_version_of(db: Session, dataset_version_id: int) -> DatasetVersion | None:
+    """Última versión del MISMO dataset al que pertenece ``dataset_version_id`` (p. ej. tras agregar meses nuevos)."""
+    dv = db.get(DatasetVersion, dataset_version_id)
+    if dv is None:
+        return None
+    return db.execute(select(DatasetVersion).where(DatasetVersion.dataset_id == dv.dataset_id)
+                      .order_by(DatasetVersion.version.desc())).scalars().first()
+
+
 def active_version(db: Session) -> DatasetVersion | None:
     ds = db.execute(select(Dataset).where(Dataset.is_active.is_(True))).scalar()
     if ds is None or not ds.versions:

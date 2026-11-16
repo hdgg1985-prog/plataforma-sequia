@@ -33,10 +33,14 @@ def _dataset_info(db: Session) -> dict[int, dict]:
 
 
 def _exp_out(e: Experiment, info: dict[int, dict] | None = None) -> dict:
-    return {"id": e.id, "name": e.name, "task": e.task, "horizon": e.horizon, "dataset_version_id": e.dataset_version_id,
-            "status": e.status, "progress": e.progress, "message": e.message, "summary": e.summary, "config": e.config,
-            "created_at": e.created_at, "started_at": e.started_at, "finished_at": e.finished_at,
-            **((info or {}).get(e.dataset_version_id) or {"dataset_nombre": None, "sintetico": None})}
+    out = {"id": e.id, "name": e.name, "task": e.task, "horizon": e.horizon, "dataset_version_id": e.dataset_version_id,
+           "status": e.status, "progress": e.progress, "message": e.message, "summary": e.summary, "config": e.config,
+           "created_at": e.created_at, "started_at": e.started_at, "finished_at": e.finished_at,
+           **((info or {}).get(e.dataset_version_id) or {"dataset_nombre": None, "sintetico": None})}
+    tgt = (e.config or {}).get("objetivo_version_id")
+    if tgt and out.get("dataset_nombre") and (info or {}).get(int(tgt)):   # opción D: rotula también el objetivo
+        out["dataset_nombre"] += f" → objetivo SPI-3 de {info[int(tgt)]['dataset_nombre']}"
+    return out
 
 
 @router.post("/experiments", status_code=202)
@@ -241,12 +245,22 @@ def drift_get(drift_id: int, p: Principal = Depends(require("monitoreo:ver")), d
 @router.post("/monitoring/retrain", status_code=202)
 def retrain(body: DriftIn, request: Request, p: Principal = Depends(require("modelos:ejecutar", "monitoreo:ejecutar")),
             db: Session = Depends(get_db)):
-    """Procedimiento de reentrenamiento: mismo diseño experimental sobre el dataset activo.
-    El nuevo ganador queda como candidato; se promueve manualmente tras revisión."""
-    last = db.execute(select(Experiment).where(Experiment.task == body.task, Experiment.horizon == body.horizon,
-                                               Experiment.status == "FINALIZADO").order_by(Experiment.id.desc())).scalars().first()
-    cfg = dict(last.config) if last else {}
-    e = mlops.launch_experiment(db, user=p.user, task=body.task, horizon=body.horizon, dataset_version_id=None, config=cfg,
+    """Procedimiento de reentrenamiento: mismo diseño experimental y MISMAS fuentes que el modelo en producción
+    (última versión de su dataset de entrada y, si lo tiene, de su dataset objetivo). Sin modelo en producción,
+    se usa el último experimento finalizado y el dataset activo. El nuevo ganador queda como candidato."""
+    prod = mlops.production_version(db, body.task, body.horizon)
+    base = db.get(Experiment, prod.experiment_id) if prod is not None else None
+    if base is None:
+        base = db.execute(select(Experiment).where(Experiment.task == body.task, Experiment.horizon == body.horizon,
+                                                   Experiment.status == "FINALIZADO").order_by(Experiment.id.desc())).scalars().first()
+        cfg = {k: v for k, v in (dict(base.config) if base else {}).items() if k != "objetivo_version_id"}
+        dv_id = None
+    else:
+        cfg = dict(base.config)
+        dv_id = mlops.model_data_version(db, prod).id
+        if cfg.get("objetivo_version_id"):
+            cfg["objetivo_version_id"] = mlops.model_target_version(db, prod).id
+    e = mlops.launch_experiment(db, user=p.user, task=body.task, horizon=body.horizon, dataset_version_id=dv_id, config=cfg,
                                 name=f"reentrenamiento-{body.task}-h{body.horizon}", correlation_id=_cid(request))
     audit.record(module="monitoreo", operation="reentrenamiento", user=p.user, correlation_id=_cid(request),
                  input_summary=body.model_dump(), output_summary={"experimento": e.id})

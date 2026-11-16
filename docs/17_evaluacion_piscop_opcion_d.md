@@ -26,20 +26,27 @@ Los resultados (con datos derivados de ANA, sólo uso interno) están en `artifa
 | Entrenamiento B y D (8 experimentos, configuración de producción) | `entrenar_b_d.py` | experimentos 14–21 |
 | Comparación contra SPI-3 PISCOp, DM + Holm | `comparar_b_d.py`, `complemento_h1.py` | `comparacion/` |
 
-## Modelos de la opción D en producción (promovidos el 2026-11-16)
+## Único pronóstico en producción: SPI-3 a 1 mes (decisión del 2026-11-16)
 
 | Tarea | Experimento | Versión de modelo | Algoritmo ganador | Reemplaza a (archivada) |
 |---|---|---|---|---|
 | Regresión SPI-3, h = 1 | 15 | 70 | Votación ponderada | versión 18 (SVM, NASA POWER) |
-| Clasificación de sequía, h = 1 | 19 | 88 | SVM (RBF) | versión 33 (SVM, NASA POWER) |
 
-Los horizontes 3 y 6 siguen con los modelos de NASA POWER (versiones 28 y 58). Para volver atrás: Monitoreo →
-reversión (rollback) de la tarea y horizonte.
+La **probabilidad de sequía** se deriva del pronóstico: P(SPI-3 ≤ −1) = Φ((−1 − ŷ)/σ), σ = q80 conformal / 1,2816
+(≈ 0,85). En la prueba rinde igual que el clasificador aparte (Brier 0,111, AUC 0,66) y, como él, no supera a la
+climatología con significancia (p ≈ 0,1): se presenta como **indicativa**.
 
-Releases firmados para «Inferencia individual trazable» (estado experimental, dataset de entrada versión 6):
-`REL-REG-H1-5C3FFC` (versión 70) y `REL-CLA-H1-32E59A` (versión 88). Los releases de NASA POWER a 1 mes
-(`REL-REG-H1-41C1C2`, `REL-CLA-H1-9DC0A5`) se marcaron como obsoletos el 2026-11-16 (se conservan, pero ya no se
-ofrecen). Sigue vigente `REL-REG-H3-48C6F3` (versión 28, NASA POWER, 3 meses).
+Retirados de producción sin reemplazo (archivados, reactivables promoviéndolos de nuevo):
+
+| Tarea | Versión | Motivo |
+|---|---|---|
+| Clasificación de sequía, h = 1 | 88 (D, SVM) | la probabilidad se deriva del SPI-3; un solo modelo |
+| Regresión SPI-3, h = 3 | 28 (NASA POWER) | no supera a la climatología (docs 17 y 18) |
+| Clasificación de sequía, h = 6 | 58 (NASA POWER) | no supera a la climatología (docs 17 y 18) |
+
+Release vigente para «Inferencia individual trazable»: `REL-REG-H1-5C3FFC` (versión 70, experimental). Los demás
+(`REL-REG-H1-41C1C2`, `REL-CLA-H1-9DC0A5`, `REL-CLA-H1-32E59A`, `REL-REG-H3-48C6F3`) están obsoletos: se conservan
+con sus inferencias, pero ya no se ofrecen.
 
 Entrada = versión 6 «CHIRPS + NASA POWER + ONI – La Libertad»; objetivo = versión 7
 «PISCOp v3.0 + NASA POWER + ONI – La Libertad». Ninguna es el dataset activo.
@@ -72,7 +79,8 @@ Cada año, con el nuevo recorte mensual de PISCOp en CSV (`month, grid_latitude,
 
 ## Pendiente de decisión
 
-* Tras revisión, aprobar los releases de la opción D (hoy experimentales: sus resultados salen como demostración).
-* Rotular los horizontes 3 y 6 como «experimental».
-* Actualizar el artículo con esta evaluación.
+* Tras revisión, aprobar el release `REL-REG-H1-5C3FFC` (hoy experimental: sus resultados salen como demostración).
+* Dataset activo: ningún modelo en producción usa ya NASA POWER; decidir si el dashboard pasa a CHIRPS + NASA POWER.
+* Para 3–6 meses, enlazar el pronóstico estacional oficial de SENAMHI y el comunicado de ENFEN.
+* Actualizar el artículo con esta evaluación (alcance: pronóstico a 1 mes).
 * Descargar los meses de 2025 de CHIRPS y NASA POWER.

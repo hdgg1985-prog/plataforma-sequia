@@ -9,6 +9,13 @@ from ml.viz import figures as F
 from reporting.builder import Tabla
 
 
+def _fuente(m: dict) -> str:
+    """Datos de entrada y objetivo del modelo (p. ej. CHIRPS → SPI-3 de PISCOp en la opción D)."""
+    partes = [f"datos: {m['datos']}" if m.get("datos") else "", f"aprende el {m['objetivo']}" if m.get("objetivo") else "",
+              f"último mes con datos: {m['ultimo_mes'][:7]}" if m.get("ultimo_mes") else ""]
+    return "".join(f" · {p}" for p in partes if p)
+
+
 def _show(r: dict, key: str) -> None:
     if not r["ok"]:
         st.error(f"{r['station_code']} {r['ref_date']}: " + "; ".join(r["errores"]))
@@ -62,7 +69,7 @@ def render() -> None:
                 with st.spinner("Calculando predicción y explicación SHAP…"):
                     r = api.post("/predictions", json={"task": task, "horizon": int(h), "explain": True,
                                                        "items": [{"station_code": stn, "ref_date": str(pd.Timestamp(ref).replace(day=1).date())}]})
-                st.caption(f"Modelo: {r['modelo']['nombre']} v{r['modelo']['version']}")
+                st.caption(f"Modelo: {r['modelo']['nombre']} v{r['modelo']['version']}" + _fuente(r["modelo"]))
                 _show(r["resultados"][0], "ind")
             except api.ApiError as e:
                 api.show_error(e)
@@ -83,7 +90,7 @@ def render() -> None:
                              "IC80 inf": x.get("interval_low"), "IC80 sup": x.get("interval_high"), "Nivel": x.get("alert_level"),
                              "Error": "; ".join(x.get("errores", []))} for x in r["resultados"]]
                     df = pd.DataFrame(rows)
-                    ui.tabla(Tabla(df.round(3), f"Resultados del lote {r['lote']}", "SPI-3 o probabilidad", f"{r['modelo']['nombre']} v{r['modelo']['version']}",
+                    ui.tabla(Tabla(df.round(3), f"Resultados del lote {r['lote']}", "SPI-3 o probabilidad", f"{r['modelo']['nombre']} v{r['modelo']['version']}" + _fuente(r["modelo"]),
                                    f"{df['Nivel'].fillna('').str.startswith('ALERTA').sum()} punto(s) con alerta de {len(df)}.",
                                    limitaciones="Apoyo a decisiones; no reemplaza avisos oficiales."), "pred_batch")
                 except api.ApiError as e:

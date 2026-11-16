@@ -96,6 +96,61 @@ def basin_rain(raw_dir: Path, months: list[pd.Timestamp], codes: list[str] | Non
     return pd.DataFrame(rows)
 
 
+CATEGORIAS = [(10, "Muy bajo"), (20, "Bajo (sequía hidrológica)"), (80, "Normal"), (90, "Alto"), (101, "Muy alto")]
+
+
+def _percentile(ref: np.ndarray, x: float) -> float:
+    """Posición de x en la distribución de referencia del mismo mes (Gringorten), en %."""
+    n = len(ref)
+    r = np.sum(ref < x) + 0.5 * np.sum(ref == x)
+    return float(np.clip((r + 0.5 - 0.44) / (n + 0.12), 0.0, 1.0) * 100)
+
+
+def water_status(q: pd.DataFrame, ref_years: tuple[int, int] = (1991, 2020), today: pd.Timestamp | None = None) -> dict:
+    """Disponibilidad hídrica superficial observada por río: último caudal frente a lo normal del mismo mes.
+
+    Normal = mediana del mes calendario en el periodo de referencia (1991–2020 si cada mes tiene ≥ 10 años; si no,
+    todo el registro, marcado como referencia corta). Banda normal = percentiles 20–80. Índice estandarizado de caudal
+    (SSI-1) = Φ⁻¹ del percentil. Volumen = caudal × días del mes. Series sin datos en los últimos 12 meses se
+    informan como históricas."""
+    from scipy.stats import norm
+    today = (today or pd.Timestamp.today()).to_period("M").to_timestamp()
+    out = []
+    series = {}
+    for code, (_, rio, sistema) in GAUGES.items():
+        g = q[q.station_code == code].dropna(subset=["caudal_m3s"]).set_index("date")["caudal_m3s"].sort_index()
+        if g.empty:
+            continue
+        ref = g[(g.index.year >= ref_years[0]) & (g.index.year <= ref_years[1])]
+        corta = ref.groupby(ref.index.month).size().reindex(range(1, 13), fill_value=0).min() < 10
+        if corta:
+            ref = g
+        by_m = {m: ref[ref.index.month == m].to_numpy() for m in range(1, 13)}
+        last = g.index.max()
+        x = float(g.iloc[-1]); m = last.month
+        pct = _percentile(by_m[m], x)
+        cat = next(c for lim, c in CATEGORIAS if pct < lim) if pct < 100 else "Muy alto"
+        normal = float(np.median(by_m[m]))
+        if normal < 0.05 and x < 0.05:      # ríos que se secan en estiaje (p. ej. Virú): no tiene sentido un porcentaje
+            cat = "Estiaje: sin caudal (habitual en este mes)"
+        days = last.days_in_month
+        tri = g[g.index > last - pd.DateOffset(months=3)]
+        tri_norm = np.mean([np.median(by_m[t.month]) for t in tri.index])
+        edad = (today.year - last.year) * 12 + today.month - last.month
+        out.append({"estacion": code, "rio": rio, "abastece": sistema, "ultimo_mes": str(last.date()), "meses_de_atraso": int(edad),
+                    "historica": bool(edad > 12), "caudal_m3s": round(x, 2), "normal_m3s": round(normal, 2),
+                    "pct_de_lo_normal": round(100 * x / normal, 1) if normal >= 0.05 else None, "percentil": round(pct, 1),
+                    "ssi1": round(float(norm.ppf(np.clip(pct / 100, 0.01, 0.99))), 2), "categoria": cat,
+                    "volumen_hm3": round(x * days * 86400 / 1e6, 1), "volumen_normal_hm3": round(float(np.median(by_m[m])) * days * 86400 / 1e6, 1),
+                    "trimestre_pct_de_lo_normal": round(100 * float(tri.mean()) / tri_norm, 1) if tri_norm >= 0.05 else None,
+                    "referencia": "todo el registro (referencia corta)" if corta else f"{ref_years[0]}–{ref_years[1]}"})
+        s = g[g.index > last - pd.DateOffset(months=36)]
+        series[code] = [{"date": str(t.date()), "caudal_m3s": round(float(v), 2), "normal_m3s": round(float(np.median(by_m[t.month])), 2),
+                         "p20_m3s": round(float(np.percentile(by_m[t.month], 20)), 2), "p80_m3s": round(float(np.percentile(by_m[t.month], 80)), 2)}
+                        for t, v in s.items()]
+    return {"rios": out, "series": series}
+
+
 def observed_flow(db) -> tuple[pd.DataFrame, object]:
     """Caudal mensual observado (m³/s) de la serie ANA registrada en la plataforma."""
     from sqlalchemy import select

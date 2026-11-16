@@ -93,6 +93,25 @@ def test_drought_probability_from_spi_forecast():
     assert drought_probability(0.0, None) is None and drought_probability(0.0, {}) is None
 
 
+def test_water_status_flow_vs_normal():
+    """Caudal frente a lo normal del mismo mes: percentil, categoría, serie histórica y ríos que se secan."""
+    from ml.data.cuencas import water_status
+    dates = pd.date_range("1991-01-01", "2020-12-01", freq="MS")
+    rng = np.random.default_rng(1)
+    base = 100 + 80 * np.sin(2 * np.pi * (dates.month - 1) / 12)
+    q = pd.DataFrame({"station_code": "A_CONDORCERRO", "date": dates, "caudal_m3s": base * rng.uniform(0.8, 1.2, len(dates))})
+    low = pd.DataFrame({"station_code": ["A_CONDORCERRO"], "date": [pd.Timestamp("2021-01-01")], "caudal_m3s": [10.0]})
+    dry = pd.DataFrame({"station_code": "A_HUACAPONGO", "date": dates, "caudal_m3s": np.where(dates.month.isin([8, 9]), 0.0, 3.0)})
+    w = water_status(pd.concat([q, low, dry]), today=pd.Timestamp("2021-02-01"))
+    r = {x["estacion"]: x for x in w["rios"]}
+    assert r["A_CONDORCERRO"]["percentil"] < 10 and r["A_CONDORCERRO"]["categoria"] == "Muy bajo" and not r["A_CONDORCERRO"]["historica"]
+    assert not r["A_HUACAPONGO"]["historica"]                              # último dato dic-2020: 2 meses de atraso
+    old = {x["estacion"]: x for x in water_status(pd.concat([q, dry]), today=pd.Timestamp("2022-06-01"))["rios"]}
+    assert old["A_HUACAPONGO"]["historica"] and old["A_HUACAPONGO"]["meses_de_atraso"] == 18
+    w2 = water_status(dry[dry.date <= "2020-09-01"], today=pd.Timestamp("2020-10-01"))
+    assert w2["rios"][0]["categoria"].startswith("Estiaje") and w2["rios"][0]["pct_de_lo_normal"] is None
+
+
 def test_rolling_origin_has_gap_and_no_overlap(obs):
     tab, _ = modeling_table(obs, 2, "2005-01-01")
     cv = RollingOriginSplit(tab["date"], n_splits=4, gap=2)

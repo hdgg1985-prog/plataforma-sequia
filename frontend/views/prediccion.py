@@ -20,10 +20,13 @@ def _show(r: dict, key: str) -> None:
     if not r["ok"]:
         st.error(f"{r['station_code']} {r['ref_date']}: " + "; ".join(r["errores"]))
         return
-    c = st.columns(4)
+    c = st.columns(5 if r["task"] == "regresion" else 4)
     if r["task"] == "regresion":
         ui.kpi(c[0], f"SPI-3 pronosticado ({r['target_date'][:7]})", f"{r['value']:.2f}", r.get("categoria"))
         ui.kpi(c[1], "Intervalo 80 %", f"[{r['interval_low']:.2f}, {r['interval_high']:.2f}]" if r.get("interval_low") is not None else "—")
+        ui.kpi(c[4], "Probabilidad de sequía (indicativa)", f"{r['probability']:.0%}" if r.get("probability") is not None else "—")
+        if r.get("probability_metodo"):
+            st.caption(r["probability_metodo"])
     else:
         ui.kpi(c[0], f"Probabilidad de sequía ({r['target_date'][:7]})", f"{r['value']:.0%}")
         ui.kpi(c[1], "Umbral operativo", f"{r['umbral']:.0%}" if r.get("umbral") else "—")
@@ -87,7 +90,8 @@ def render() -> None:
                         else:
                             r = api.post("/predictions", json={"task": task_b, "horizon": int(h_b), "items": [], "explain": False})
                     rows = [{"Punto": x["station_code"], "Mes ref.": x["ref_date"], "Mes objetivo": x.get("target_date"), "Valor": x.get("value"),
-                             "IC80 inf": x.get("interval_low"), "IC80 sup": x.get("interval_high"), "Nivel": x.get("alert_level"),
+                             "IC80 inf": x.get("interval_low"), "IC80 sup": x.get("interval_high"),
+                             "Prob. sequía": x.get("probability"), "Nivel": x.get("alert_level"),
                              "Error": "; ".join(x.get("errores", []))} for x in r["resultados"]]
                     df = pd.DataFrame(rows)
                     ui.tabla(Tabla(df.round(3), f"Resultados del lote {r['lote']}", "SPI-3 o probabilidad", f"{r['modelo']['nombre']} v{r['modelo']['version']}" + _fuente(r["modelo"]),

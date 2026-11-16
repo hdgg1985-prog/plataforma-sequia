@@ -10,10 +10,23 @@ import joblib
 import numpy as np
 import pandas as pd
 
+from scipy.stats import norm
+
 from ml.explainability import xai
 from ml.preprocessing.spi import spi_category
 
 _lock = threading.Lock()
+Z90 = float(norm.ppf(0.90))      # 1,2816: |residuo| ≤ q80 ⇔ residuo entre los percentiles 10 y 90 si es simétrico
+PROB_METODO = ("Indicativa: P(SPI-3 ≤ −1) = Φ((−1 − ŷ)/σ), con σ = q80 conformal / 1,2816 (residuos fuera de muestra de "
+               "la validación cruzada, supuestos normales). Misma calidad que un clasificador aparte en la prueba 2015–2024 "
+               "(Brier 0,111, AUC 0,66), sin superar a la climatología con significancia.")
+
+
+def drought_probability(value: float, conformal: dict | None) -> float | None:
+    """Probabilidad de sequía (SPI-3 ≤ −1) derivada del pronóstico de SPI-3 y de su error fuera de muestra."""
+    if not conformal or conformal.get("q80") is None or not np.isfinite(value):
+        return None
+    return float(norm.cdf((-1.0 - value) / (float(conformal["q80"]) / Z90)))
 
 
 def file_sha256(path: str) -> str:
@@ -96,7 +109,7 @@ def predict_rows(bundle: dict, rows: pd.DataFrame, explain: bool = True) -> list
         if task == "regresion":
             v = float(model.predict(X)[0])
             c = bundle.get("conformal") or {}
-            res.update(value=v, probability=None, categoria=spi_category(v),
+            res.update(value=v, probability=drought_probability(v, c), probability_metodo=PROB_METODO if c else None, categoria=spi_category(v),
                        interval_low=v - c.get("q80", np.nan), interval_high=v + c.get("q80", np.nan),
                        interval95=[v - c.get("q95", np.nan), v + c.get("q95", np.nan)])
             res["alert_level"] = alert_level(task, v)

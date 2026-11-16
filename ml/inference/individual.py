@@ -153,7 +153,11 @@ def predict_case(bundle: dict, row: pd.Series, rules: list[dict], certification:
                    "advertencia": "Cobertura nominal no garantizada: dependencia temporal y cambio de régimen (2015–2024 más húmedo) la reducen; "
                                   "la entrada individual no recalibra el intervalo."}
         pers = float(row["spi3"])
-        out.update(resultado={"valor": v, "unidad": "SPI-3 (adimensional)", "categoria_spi_descriptiva": spi_category(v)}, incertidumbre=unc,
+        from ml.inference.predictor import PROB_METODO, drought_probability
+        pd_ = drought_probability(v, c)
+        out.update(resultado={"valor": v, "unidad": "SPI-3 (adimensional)", "categoria_spi_descriptiva": spi_category(v),
+                              "probabilidad_sequia_indicativa": pd_, "metodo_probabilidad": PROB_METODO if pd_ is not None else None},
+                   incertidumbre=unc,
                    referencias={"persistencia (SPI-3 actual)": pers, "diferencia vs persistencia": v - pers, "climatologia (SPI = 0 por construcción)": 0.0})
         sev_value = v
     else:

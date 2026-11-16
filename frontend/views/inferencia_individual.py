@@ -97,11 +97,13 @@ def _show(r: dict) -> None:
         st.warning(w)
     res = r["resultado"]
     st.subheader("Resultado individual")
-    c = st.columns(3)
+    c = st.columns(4 if r["tarea"] == "regresion" else 3)
     if r["tarea"] == "regresion":
         c[0].metric("SPI-3 pronosticado", f"{res['valor']:.2f}", help=f"Objetivo {r['fecha_objetivo']} (h = {r['horizonte_meses']} meses)")
         c[1].metric("Categoría SPI descriptiva", res["categoria_spi_descriptiva"])
         c[2].metric("Diferencia vs persistencia", f"{r['referencias']['diferencia vs persistencia']:+.2f}")
+        p = res.get("probabilidad_sequia_indicativa")
+        c[3].metric("Probabilidad de sequía (indicativa)", f"{p:.0%}" if p is not None else "—", help=res.get("metodo_probabilidad"))
     else:
         c[0].metric("Score clase positiva", f"{res['score_clase_positiva']:.3f}", help=res["tipo_score"])
         c[1].metric("Umbral registrado", f"{res['umbral']:.3f}" if res["umbral"] is not None else "—", help=res["origen_umbral"])

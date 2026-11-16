@@ -81,6 +81,18 @@ def test_target_from_other_rain_source(obs):
     assert fb.transform(obs, with_target=False).shape[0] > 0         # inferencia no necesita la otra fuente
 
 
+def test_drought_probability_from_spi_forecast():
+    """P(SPI-3 ≤ −1) derivada del pronóstico: 50 % justo en el umbral, monótona y con σ = q80 / 1,2816."""
+    from scipy.stats import norm
+    from ml.inference.predictor import drought_probability
+    c = {"q80": 1.2815515655446004}                    # σ = 1
+    assert np.isclose(drought_probability(-1.0, c), 0.5)
+    assert np.isclose(drought_probability(0.0, c), norm.cdf(-1.0))
+    p = [drought_probability(v, c) for v in (-2.0, -1.0, 0.0, 1.0)]
+    assert all(a > b for a, b in zip(p, p[1:]))
+    assert drought_probability(0.0, None) is None and drought_probability(0.0, {}) is None
+
+
 def test_rolling_origin_has_gap_and_no_overlap(obs):
     tab, _ = modeling_table(obs, 2, "2005-01-01")
     cv = RollingOriginSplit(tab["date"], n_splits=4, gap=2)

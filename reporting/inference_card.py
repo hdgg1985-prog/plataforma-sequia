@@ -25,6 +25,9 @@ def build_card(rec: dict, autor: str, version: str) -> Reporte:
     if rec["tarea"] == "regresion":
         res = pd.DataFrame([{"elemento": "SPI-3 pronosticado", "valor": r["valor"], "unidad": r["unidad"]},
                             {"elemento": "Categoría SPI descriptiva", "valor": r["categoria_spi_descriptiva"], "unidad": "—"}]
+                           + ([{"elemento": "Probabilidad de sequía (indicativa)", "valor": r["probabilidad_sequia_indicativa"],
+                                "unidad": "P(SPI-3 ≤ −1) derivada del pronóstico y su error fuera de muestra"}]
+                              if r.get("probabilidad_sequia_indicativa") is not None else [])
                            + [{"elemento": k, "valor": v, "unidad": "SPI"} for k, v in rec.get("referencias", {}).items()])
     else:
         res = pd.DataFrame([{"elemento": "Clase positiva", "valor": r["clase_positiva"], "unidad": "—"},

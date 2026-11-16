@@ -34,8 +34,11 @@ Los resultados (con datos derivados de ANA, sólo uso interno) están en `artifa
 | Clasificación de sequía, h = 1 | 19 | 88 | SVM (RBF) | versión 33 (SVM, NASA POWER) |
 
 Los horizontes 3 y 6 siguen con los modelos de NASA POWER (versiones 28 y 58). Para volver atrás: Monitoreo →
-reversión (rollback) de la tarea y horizonte. Los releases de «Inferencia individual trazable» son un paso aparte
-y todavía apuntan a los modelos de NASA POWER.
+reversión (rollback) de la tarea y horizonte.
+
+Releases firmados para «Inferencia individual trazable» (estado experimental, dataset de entrada versión 6):
+`REL-REG-H1-5C3FFC` (versión 70) y `REL-CLA-H1-32E59A` (versión 88). Los releases de NASA POWER a 1 mes
+(`REL-REG-H1-41C1C2`, `REL-CLA-H1-9DC0A5`) siguen vigentes hasta que se marquen como obsoletos.
 
 Entrada = versión 6 «CHIRPS + NASA POWER + ONI – La Libertad»; objetivo = versión 7
 «PISCOp v3.0 + NASA POWER + ONI – La Libertad». Ninguna es el dataset activo.
@@ -68,7 +71,7 @@ Cada año, con el nuevo recorte mensual de PISCOp en CSV (`month, grid_latitude,
 
 ## Pendiente de decisión
 
-* Registrar releases de las versiones 70 y 88 para la inferencia individual trazable.
+* Marcar como obsoletos los releases de NASA POWER a 1 mes y, tras revisión, aprobar los de la opción D.
 * Rotular los horizontes 3 y 6 como «experimental».
 * Actualizar el artículo con esta evaluación.
 * Descargar los meses de 2025 de CHIRPS y NASA POWER.

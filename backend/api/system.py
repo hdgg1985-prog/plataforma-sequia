@@ -84,7 +84,8 @@ def dashboard(p: Principal = Depends(require("dashboard:ver")), db: Session = De
                                 "resumen": e.summary} for e in db.execute(select(Experiment).order_by(Experiment.id.desc()).limit(5)).scalars()]
         last_drift = db.execute(select(DriftReport).order_by(DriftReport.id.desc())).scalars().first()
         out["ultima_deriva"] = None if last_drift is None else {"fecha": last_drift.created_at, "alerta": last_drift.alert,
-                                                                "n_importante": last_drift.results.get("n_importante")}
+                                                                "n_importante": last_drift.results.get("n_importante"),
+                                                                "revision": last_drift.results.get("revision")}
     out["procesos"] = [{"id": j.id, "tipo": j.kind, "estado": j.status, "avance": j.progress, "mensaje": j.message}
                        for j in db.execute(select(Job).order_by(Job.id.desc()).limit(8)).scalars()]
     if "auditoria:ver" in p.permissions or "admin:ver" in p.permissions:
@@ -101,7 +102,8 @@ def dashboard(p: Principal = Depends(require("dashboard:ver")), db: Session = De
         alerts.append({"nivel": "aviso", "mensaje": "El dataset activo es SINTÉTICO (semilla): no usar para decisiones."})
     if dv is not None and out.get("kpi_sostenibilidad", {}).get("puntos_en_sequia"):
         alerts.append({"nivel": "critico", "mensaje": f"{out['kpi_sostenibilidad']['puntos_en_sequia']} punto(s) con SPI-3 ≤ −1 en el último mes."})
-    if out.get("ultima_deriva") and out["ultima_deriva"]["alerta"]:
+    # Una alerta de deriva ya revisada (results["revision"]) no se repite en el dashboard; una evaluación nueva sí alerta.
+    if out.get("ultima_deriva") and out["ultima_deriva"]["alerta"] and not out["ultima_deriva"].get("revision"):
         alerts.append({"nivel": "critico", "mensaje": "La última evaluación de deriva generó alerta: revisar el modelo."})
     failed = [j for j in out["procesos"] if j["estado"] == "ERROR"]
     if failed:

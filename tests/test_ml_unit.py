@@ -153,6 +153,19 @@ def test_dm_detects_better_forecast():
     assert r["estadistico"] < 0 and r["p_valor"] < 0.01
 
 
+def test_dm_newey_west_widens_p_with_autocorrelated_losses():
+    """Con diferencias de pérdida autocorrelacionadas (AR(1) fuerte), la varianza Newey–West es mayor y el p-valor
+    no es menor que el del DM clásico con h − 1 = 0 rezagos; sin argumento lags, el resultado no cambia."""
+    rng = np.random.default_rng(1)
+    d = np.zeros(240)
+    for t in range(1, 240):
+        d[t] = 0.8 * d[t - 1] + rng.normal(0, 1)
+    d = d - 0.25
+    clasico, nw = diebold_mariano(d, np.zeros_like(d), h=1), diebold_mariano(d, np.zeros_like(d), h=1, lags="auto")
+    assert nw["p_valor"] >= clasico["p_valor"] and abs(nw["estadistico"]) < abs(clasico["estadistico"])
+    assert diebold_mariano(d, np.zeros_like(d), h=1) == clasico
+
+
 def test_mcnemar_and_friedman():
     y = np.array([1] * 50 + [0] * 50)
     a = y.copy()

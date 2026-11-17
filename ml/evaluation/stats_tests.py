@@ -5,7 +5,8 @@
   del mismo mes (remuestrea meses completos).
 * Diebold–Mariano con corrección de Harvey–Leybourne–Newbold (1997): compara la
   exactitud de dos pronósticos con pérdidas autocorrelacionadas (varianza HAC con
-  h−1 rezagos). Se aplica a la serie mensual de pérdidas promediadas entre estaciones.
+  h−1 rezagos, u opcionalmente Newey–West con L = max(h−1, ⌊T^1/3⌋)). Se aplica a la
+  serie mensual de pérdidas promediadas entre estaciones.
 * Friedman (Demšar, 2006): comparación de k modelos sobre los pliegues de CV;
   post hoc pareado de Wilcoxon con corrección de Holm.
 * McNemar (exacta binomial si n_discordantes < 25): compara errores de dos
@@ -54,7 +55,10 @@ def block_bootstrap_ci(metric_fn, df: pd.DataFrame, n_boot: int = 400, block: in
     return float(np.quantile(vals, alpha / 2)), float(np.quantile(vals, 1 - alpha / 2))
 
 
-def diebold_mariano(loss_a: np.ndarray, loss_b: np.ndarray, h: int = 1) -> dict:
+def diebold_mariano(loss_a: np.ndarray, loss_b: np.ndarray, h: int = 1, lags: int | str | None = None) -> dict:
+    """lags=None: varianza con h−1 rezagos y pesos uniformes (DM clásico). lags="auto": Newey–West (Bartlett) con
+    L = max(h−1, ⌊T^(1/3)⌋), robusto a la autocorrelación de las pérdidas aun con h = 1 (p. ej., SPI-3 solapado).
+    lags=<entero>: Newey–West con ese número de rezagos."""
     d = np.asarray(loss_a, float) - np.asarray(loss_b, float)
     d = d[np.isfinite(d)]
     T = len(d)
@@ -63,9 +67,14 @@ def diebold_mariano(loss_a: np.ndarray, loss_b: np.ndarray, h: int = 1) -> dict:
     dbar = d.mean()
     gamma0 = np.mean((d - dbar) ** 2)
     var = gamma0
-    for k in range(1, h):
+    if lags is None:
+        L, w = h - 1, (lambda k: 1.0)
+    else:
+        L = max(h - 1, int(np.floor(T ** (1 / 3)))) if lags == "auto" else int(lags)
+        w = (lambda k: 1.0 - k / (L + 1))
+    for k in range(1, L + 1):
         gk = np.mean((d[k:] - dbar) * (d[:-k] - dbar))
-        var += 2 * gk
+        var += 2 * w(k) * gk
     var = max(var, 1e-12) / T
     dm = dbar / np.sqrt(var)
     hln = np.sqrt((T + 1 - 2 * h + h * (h - 1) / T) / T)

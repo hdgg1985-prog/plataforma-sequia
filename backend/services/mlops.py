@@ -161,8 +161,11 @@ def register_models(db: Session, exp_id: int, summary: dict) -> None:
                                   ci_low=ci[0] if ci else None, ci_high=ci[1] if ci else None))
         if name == winner:
             winner_mv = mv
-    # Despliegue automático del ganador si no hay modelo en producción para (tarea, horizonte)
-    if winner_mv is not None and production_version(db, task, h) is None:
+    # Despliegue automático del ganador SÓLO la primera vez (nunca hubo un despliegue para esa tarea y horizonte).
+    # Si la tarea se retiró o se revirtió, un experimento nuevo no vuelve a ponerla en producción por sí solo.
+    ever = db.execute(select(func.count()).select_from(Deployment).join(ModelVersion, Deployment.model_version_id == ModelVersion.id)
+                      .join(MLModel).where(MLModel.task == task, MLModel.horizon == h)).scalar()
+    if winner_mv is not None and production_version(db, task, h) is None and not ever:
         _deploy(db, winner_mv, None, "promover", "Despliegue inicial automático del modelo ganador", None)
 
 

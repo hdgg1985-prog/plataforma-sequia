@@ -181,6 +181,18 @@ class CaseIn(BaseModel):
     confirmar: bool = False
 
 
+def _data_used(db: Session, rel: ModelRelease) -> DatasetVersion:
+    """Datos de entrada de la inferencia: la última versión del MISMO dataset con que se entrenó el release (misma
+    fuente y procesamiento, con los meses nuevos). La versión exacta y su SHA-256 quedan en cada registro."""
+    from backend.services.datasets import latest_version_of
+    return latest_version_of(db, rel.dataset_version_id) or db.get(DatasetVersion, rel.dataset_version_id)
+
+
+def _used_out(dv: DatasetVersion, rel: ModelRelease) -> dict:
+    return {"dataset_version_id": dv.id, "dataset": dv.dataset.name, "version": dv.version, "sha256": dv.sha256,
+            "desde": str(dv.date_start), "hasta": str(dv.date_end), "es_la_de_entrenamiento": dv.id == rel.dataset_version_id}
+
+
 def _case(db: Session, body: CaseIn):
     from backend.services.datasets import load_observations
     rel = db.get(ModelRelease, body.release_id)
@@ -189,19 +201,23 @@ def _case(db: Session, body: CaseIn):
     if rel.status == "obsoleto":
         raise HTTPException(409, "El release está obsoleto")
     mv, bundle = _bundle(db, rel)
-    obs = load_observations(db, rel.dataset_version_id)
+    dv = _data_used(db, rel)
+    obs = load_observations(db, dv.id)
     try:
         row, notes = IND.build_case(bundle, obs, body.station, body.ref_date, body.overrides)
     except IND.ContractError as e:
         raise HTTPException(422, str(e)) from e
     app = IND.applicability(row, bundle, rel.is_synthetic, body.ref_date)
-    return rel, mv, bundle, row, notes, app
+    if dv.id != rel.dataset_version_id:
+        notes = notes + [f"Datos de entrada: {dv.dataset.name} versión {dv.version} (hasta {dv.date_end}), posterior a la usada al "
+                         "entrenar; misma fuente y procesamiento. El modelo no se reajusta."]
+    return rel, mv, bundle, row, notes, app, dv
 
 
 @router.post("/validate")
 def validate(body: CaseIn, p: Principal = Depends(require("prediccion:ver")), db: Session = Depends(get_db)):
-    rel, mv, bundle, row, notes, app = _case(db, body)
-    return {"contrato": IND.contract(bundle), "aplicabilidad": app, "notas": notes, "release": _rel_out(rel, mv),
+    rel, mv, bundle, row, notes, app, dv = _case(db, body)
+    return {"contrato": IND.contract(bundle), "aplicabilidad": app, "notas": notes, "release": _rel_out(rel, mv), "datos_usados": _used_out(dv, rel),
             "entrada": [{"variable": f, "valor": None if pd.isna(row[f]) else float(row[f])} for f in bundle["features"]]}
 
 
@@ -209,7 +225,7 @@ def validate(body: CaseIn, p: Principal = Depends(require("prediccion:ver")), db
 def predict(body: CaseIn, request: Request, p: Principal = Depends(require("prediccion:ejecutar")), db: Session = Depends(get_db)):
     if not body.confirmar:
         raise HTTPException(422, "Confirme la predicción (confirmar = true): no se generan inferencias automáticas")
-    rel, mv, bundle, row, notes, app = _case(db, body)
+    rel, mv, bundle, row, notes, app, dv = _case(db, body)
     if app["estado"].startswith("No evaluable"):
         raise HTTPException(422, app["estado"])
     out = IND.predict_case(bundle, row, _rules(db), rel.certification, body.station, body.ref_date)
@@ -221,7 +237,8 @@ def predict(body: CaseIn, request: Request, p: Principal = Depends(require("pred
         warn.insert(0, f"Release {rel.status.upper()}: resultado de demostración, no operacional.")
     if demo:
         warn.insert(0, "DEMOSTRACIÓN — DATOS SINTÉTICOS")
-    rec = {"inferencia_id": iid, "hash_entrada": ih, "release": _rel_out(rel, mv), "usuario": p.user.username, "roles": ",".join(p.role_codes),
+    rec = {"inferencia_id": iid, "hash_entrada": ih, "release": _rel_out(rel, mv), "datos_usados": _used_out(dv, rel),
+           "usuario": p.user.username, "roles": ",".join(p.role_codes),
            "fecha": datetime.now(timezone.utc).isoformat(timespec="seconds"), **out, "aplicabilidad": app, "advertencias": warn,
            "estado": "demostracion" if (demo or rel.status != "aprobado") else "operacional_apoyo"}
     rec = json.loads(json.dumps(rec, default=str))
@@ -231,7 +248,8 @@ def predict(body: CaseIn, request: Request, p: Principal = Depends(require("pred
     db.commit()
     res = out["resultado"]
     audit.record(module="prediccion", operation="inferencia_individual", user=p.user, correlation_id=_cid(request),
-                 input_summary={"release": rel.code, "sha256_artefacto": rel.artifact_sha256[:16], "dataset_sha256": rel.dataset_sha256[:16],
+                 input_summary={"release": rel.code, "sha256_artefacto": rel.artifact_sha256[:16], "dataset_version_id": dv.id,
+                                "dataset_sha256": dv.sha256[:16], "dataset_sha256_entrenamiento": rel.dataset_sha256[:16],
                                 "estacion": body.station, "fecha_emision": str(body.ref_date), "hash_entrada": ih[:16], "modificaciones": len(body.overrides)},
                  output_summary={"inferencia_id": iid, "valor": res.get("valor", res.get("score_clase_positiva")), "severidad": out["severidad"]["categoria"],
                                  "regla": (out["severidad"].get("regla") or {}).get("rule_set"), "incertidumbre": out["incertidumbre"].get("tipo"),

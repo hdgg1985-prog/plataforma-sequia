@@ -71,10 +71,12 @@ def build_card(rec: dict, autor: str, version: str) -> Reporte:
                                        "calculadas en la prueba independiente", "Ver tabla.", "Respaldo global del modelo.",
                                        "No es una prueba estadística sobre esta predicción individual.", src)]))
     secs.append(Seccion("Advertencias y límites", texto=rec["advertencias"]))
+    du = rec.get("datos_usados") or {"dataset_version_id": rel["dataset_version_id"], "sha256": rel["sha256_dataset"], "dataset": "", "hasta": "—"}
     return Reporte(titulo=("DEMOSTRACIÓN — " if demo else "") + f"Ficha de inferencia individual {rec['inferencia_id'][:8]}", tipo="Ficha de inferencia",
                    autor=autor, procedencia=("DEMOSTRACIÓN — DATOS SINTÉTICOS" if rel.get("sintetico") else
-                                             f"Dataset versión {rel['dataset_version_id']} (no sintético); release {rel['estado']}"),
-                   dataset=f"versión {rel['dataset_version_id']}", dataset_sha256=rel["sha256_dataset"], run_id=rec["inferencia_id"],
+                                             f"Datos de entrada: {du['dataset']} versión id {du['dataset_version_id']} (hasta {du['hasta']}; "
+                                             f"entrenamiento con la versión id {rel['dataset_version_id']}); release {rel['estado']}"),
+                   dataset=f"versión id {du['dataset_version_id']}", dataset_sha256=du["sha256"], run_id=rec["inferencia_id"],
                    filtros={"estacion": rec["estacion"], "emision": rec["fecha_emision"]}, version_app=version,
                    resumen=[f"Release {rel['codigo']} ({rel['algoritmo']} v{rel['version']}, {rel['estado']}); hash de entrada {rec['hash_entrada'][:16]}…",
                             f"Severidad: {sv['categoria']}. Aplicabilidad: {ap['estado']}."],

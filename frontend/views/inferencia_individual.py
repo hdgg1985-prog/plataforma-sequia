@@ -38,7 +38,8 @@ def render() -> None:
     cert = rel["certificacion"]
     ui.tabla(Tabla(pd.DataFrame([{"Elemento": k, "Valor": str(v)} for k, v in (
         ("release", rel["codigo"]), ("estado", rel["estado"]), ("modelo", f"{rel['algoritmo']} v{rel['version']}"), ("entrenado", str(rel["entrenado"])[:19]),
-        ("SHA-256 artefacto", rel["sha256_artefacto"][:24] + "…"), ("dataset", f"versión {rel['dataset_version_id']} · SHA-256 {rel['sha256_dataset'][:16]}…"),
+        ("SHA-256 artefacto", rel["sha256_artefacto"][:24] + "…"),
+        ("dataset de entrenamiento", f"versión id {rel['dataset_version_id']} · SHA-256 {rel['sha256_dataset'][:16]}… (al pronosticar se usa la versión más reciente de la misma fuente)"),
         ("periodo de entrenamiento", cert.get("periodo_entrenamiento")), ("periodo de prueba", cert.get("periodo_prueba")), ("estaciones evaluadas", cert.get("estaciones")),
         ("esquema de certificación", cert.get("esquema")), ("métrica principal (prueba)", f"{cert.get('metrica_principal')} = {cert.get('prueba', {}).get(cert.get('metrica_principal'))}"),
         ("IC95 prueba", cert.get("ic95_prueba")), ("calibración", (cert.get("calibracion") or {}).get("tipo", "no aplica")))]),
@@ -96,6 +97,10 @@ def _show(r: dict) -> None:
     for w in r["advertencias"][:3]:
         st.warning(w)
     res = r["resultado"]
+    du = r.get("datos_usados")
+    if du:
+        st.caption(f"Datos de entrada: {du['dataset']} · versión id {du['dataset_version_id']} (hasta {du['hasta'][:7]}) · "
+                   f"SHA-256 {du['sha256'][:16]}…" + ("" if du["es_la_de_entrenamiento"] else " · versión posterior a la del entrenamiento"))
     st.subheader("Resultado individual")
     c = st.columns(4 if r["tarea"] == "regresion" else 3)
     if r["tarea"] == "regresion":

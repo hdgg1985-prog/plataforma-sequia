@@ -22,3 +22,10 @@ datasets/imagenes/
 logs/
 *.zip
 datasets/_pruebas/
+
+# Datos que no se pueden redistribuir o que pesan demasiado
+datasets/hidrometria/
+datasets/PISCOp.csv
+datasets/reporte_16_operacional.pdf
+datasets/reporte_17_cientifico.pdf
+datasets/figura_1_explicaci_n_local.html

@@ -58,6 +58,7 @@ plataforma_hidrica/
 | [docs/07_modulo_imagenes.md](docs/07_modulo_imagenes.md) | Módulo «Datos e imágenes»: carga segura, metadatos, grupos sin fuga, estadística descriptiva |
 | [docs/08_entrenamiento_anidado.md](docs/08_entrenamiento_anidado.md) | Entrenamiento con validación cruzada anidada temporal 5 × 3, CLI `ml.nested.cli`, monitoreo y reportes |
 | [docs/16_analisis_sensibilidad.md](docs/16_analisis_sensibilidad.md) | Sensibilidad a la fuente de datos: CHIRPS + ERA5 vs NASA POWER vs ERA5 (todos con ONI), mismos 5 algoritmos, calificados contra ANA con Diebold–Mariano, bootstrap y Holm |
+| [docs/17_protocolo_701515.md](docs/17_protocolo_701515.md) | Protocolo 70/15/15: partición cronológica con purga, CV expansiva, TPE, prueba única, registro del modelo en el catálogo |
 | [docs/15_validacion_fuentes_ana.md](docs/15_validacion_fuentes_ana.md) | Datos de ANA (`importar-ana`), validación de NASA POWER / CHIRPS / ERA5 / GloFAS contra pluviómetros y caudales observados, y elección del dataset principal |
 | [docs/14_datasets_publicos.md](docs/14_datasets_publicos.md) | Datasets públicos multifuente: CHIRPS v2.0, ERA5 (Open-Meteo), caudal GloFAS v4, Niño 1+2/SOI/PDO; comando `importar-multifuente` |
 | [docs/13_optimizacion_optuna.md](docs/13_optimizacion_optuna.md) | Optimización con Optuna (Fase 7): TPE/Random/Grid, MedianPruner, espacios acotables versionados, estudios persistentes y reanudables, eventos y figuras internas |
@@ -67,3 +68,24 @@ plataforma_hidrica/
 | [docs/09_evaluacion_anidada.md](docs/09_evaluacion_anidada.md) | Evaluación (Fase 3) desde predicciones guardadas: integridad, métricas, Friedman/Wilcoxon-Holm, Diebold–Mariano HAC, bootstrap por bloques |
 
 > Las alertas de esta plataforma son de apoyo a la decisión y **no sustituyen** los avisos oficiales de SENAMHI, ANA o INDECI.
+
+## Resultados del artículo
+
+La carpeta [`resultados_articulo/`](resultados_articulo) guarda los resultados del Protocolo 70/15/15
+a 1 mes que se reportan en el artículo, una subcarpeta por sistema de datos (`sistema_D_h1`,
+`sistema_NASA_h1`, `sistema_B_h1`): configuración de la corrida (`config.json`), predicciones del
+periodo de prueba, métricas contra la referencia común, pruebas de Diebold–Mariano y modelo seleccionado.
+
+## Datos no incluidos
+
+El repositorio no incluye los caudales y lluvias de la Autoridad Nacional del Agua (ANA), porque
+sus condiciones de uso no permiten redistribuirlos, ni el archivo completo de PISCOp por su tamaño.
+Ambos se obtienen de sus fuentes oficiales y se cargan con los comandos descritos en
+[docs/15_validacion_fuentes_ana.md](docs/15_validacion_fuentes_ana.md) y
+[docs/17_evaluacion_piscop_opcion_d.md](docs/17_evaluacion_piscop_opcion_d.md).
+Tampoco se incluyen el archivo `.env` ni la carpeta `secrets/`: copie `.env.example` a `.env` y complete sus valores.
+
+## Licencia
+
+El código se publica con la licencia MIT (ver [LICENSE](LICENSE)). Los datos de terceros conservan
+las licencias de sus proveedores (NASA POWER, NOAA, CHIRPS, PISCOp/SENAMHI, ANA).

@@ -405,6 +405,41 @@ class NestedRun(Base):
     )
 
 
+class ProtocolRun(Base):
+    """Ejecución del protocolo 70/15/15 (partición cronológica con purga, CV expansiva, TPE, prueba única)."""
+
+    __tablename__ = "protocol_runs"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    run_id: Mapped[str] = mapped_column(String(36), unique=True, index=True)
+    user_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
+    username: Mapped[str | None] = mapped_column(String(60))
+    roles: Mapped[str | None] = mapped_column(String(200))
+    input_version_id: Mapped[int] = mapped_column(ForeignKey("dataset_versions.id"))
+    target_version_id: Mapped[int | None] = mapped_column(ForeignKey("dataset_versions.id"))
+    data_sha256: Mapped[str | None] = mapped_column(String(64))       # huellas de las versiones de entrada y objetivo
+    horizon: Mapped[int] = mapped_column(Integer)
+    models: Mapped[list] = mapped_column(JSONType, default=list)
+    seed: Mapped[int] = mapped_column(Integer, default=42)
+    config: Mapped[dict] = mapped_column(JSONType, default=dict)
+    config_hash: Mapped[str] = mapped_column(String(64), index=True)
+    status: Mapped[str] = mapped_column(String(12), default="queued", index=True)
+    summary: Mapped[dict] = mapped_column(JSONType, default=dict)
+    run_dir: Mapped[str | None] = mapped_column(String(300))
+    versions: Mapped[dict] = mapped_column(JSONType, default=dict)
+    error: Mapped[str | None] = mapped_column(Text)
+    pid: Mapped[int | None] = mapped_column(Integer)
+    is_synthetic: Mapped[bool] = mapped_column(Boolean, default=False)
+    is_smoke: Mapped[bool] = mapped_column(Boolean, default=False)   # presupuesto mínimo: sin valor experimental
+    model_version_id: Mapped[int | None] = mapped_column(ForeignKey("model_versions.id"))   # ganador registrado
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    __table_args__ = (
+        CheckConstraint("status IN ('queued','running','completed','failed','cancelled')", name="ck_protocol_status"),
+        CheckConstraint("horizon BETWEEN 1 AND 12", name="ck_protocol_horizon"),
+    )
+
+
 class NestedEvaluation(Base):
     """Registro de una evaluación (Fase 3) ligado a la ejecución anidada; no modifica la ejecución."""
 

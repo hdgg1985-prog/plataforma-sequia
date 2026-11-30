@@ -12,7 +12,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from sqlalchemy import text
 
-from backend.api import auth, data, images, inference, ml, nested, reports_v2, system, users, vision, water
+from backend.api import auth, data, images, inference, ml, nested, protocolo, reports_v2, system, users, vision, water
 from backend.audit import service as audit
 from backend.core.config import get_settings
 from backend.core.database import get_engine
@@ -55,6 +55,12 @@ async def lifespan(_app):
             log.warning("Ejecuciones anidadas huérfanas marcadas como fallidas al iniciar")
     except Exception:  # noqa: BLE001
         log.exception("No se pudo recuperar ejecuciones anidadas")
+    try:
+        from backend.services import protocolo as protocolo_svc
+        if protocolo_svc.recover():
+            log.warning("Ejecuciones del protocolo 70/15/15 huérfanas marcadas como fallidas al iniciar")
+    except Exception:  # noqa: BLE001
+        log.exception("No se pudo recuperar ejecuciones del protocolo")
     import threading
     from backend.api.system import warm_dashboard_cache
     threading.Thread(target=warm_dashboard_cache, name="precalculo-dashboard", daemon=True).start()
@@ -64,6 +70,11 @@ async def lifespan(_app):
         nested_svc.shutdown()            # sin subprocesos huérfanos al apagar
     except Exception:  # noqa: BLE001
         log.exception("No se pudieron terminar las ejecuciones anidadas")
+    try:
+        from backend.services import protocolo as protocolo_svc
+        protocolo_svc.shutdown()
+    except Exception:  # noqa: BLE001
+        log.exception("No se pudieron terminar las ejecuciones del protocolo")
 
 
 app = FastAPI(title=settings.app_name, version=settings.app_version, default_response_class=SafeJSONResponse, lifespan=lifespan,
@@ -73,14 +84,14 @@ app = FastAPI(title=settings.app_name, version=settings.app_version, default_res
 app.add_middleware(CORSMiddleware, allow_origins=settings.cors_origins, allow_methods=["*"], allow_headers=["*"], allow_credentials=False)
 
 PREFIX = "/api/v1"
-for r in (auth.router, users.router, data.router, ml.router, system.router, images.router, nested.router, vision.router, reports_v2.router, inference.router, water.router):
+for r in (auth.router, users.router, data.router, ml.router, system.router, images.router, nested.router, protocolo.router, vision.router, reports_v2.router, inference.router, water.router):
     app.include_router(r, prefix=PREFIX)
 
 MODULE_BY_PATH = {"auth": "auth", "users": "usuarios", "roles": "roles", "permissions": "roles", "audit": "auditoria",
                   "datasets": "datos", "stations": "datos", "data-dictionary": "datos", "eda": "eda", "eda-active": "eda",
                   "experiments": "modelos", "models": "modelos", "deployments": "monitoreo", "predictions": "prediccion",
                   "predictions-export": "prediccion", "monitoring": "monitoreo", "dashboard": "dashboard", "reports": "reportes",
-                  "admin": "admin", "notifications": "admin", "jobs": "admin", "health": "sistema", "images": "imagenes", "nested": "anidado", "vision": "imagenes", "inference": "prediccion",
+                  "admin": "admin", "notifications": "admin", "jobs": "admin", "health": "sistema", "images": "imagenes", "nested": "anidado", "protocolo": "protocolo", "vision": "imagenes", "inference": "prediccion",
                   "water": "disponibilidad"}
 
 

@@ -76,6 +76,29 @@ a 1 mes que se reportan en el artículo, una subcarpeta por sistema de datos (`s
 `sistema_NASA_h1`, `sistema_B_h1`): configuración de la corrida (`config.json`), predicciones del
 periodo de prueba, métricas contra la referencia común, pruebas de Diebold–Mariano y modelo seleccionado.
 
+| Archivo | Contenido |
+|---|---|
+| `config.json` | Partición, semilla (42), espacios de búsqueda, número de ensayos y versiones de entrada, objetivo y juez |
+| `predicciones_prueba.csv` | Predictores, objetivo, SPI-3 del juez (PISCOp) y predicciones de los cinco modelos y las referencias en 2015–2024 |
+| `metricas_prueba_juez.csv` | Métricas contra el SPI-3 de PISCOp, con IC95 por remuestreo de bloques de 12 meses |
+| `diebold_mariano_juez.csv` | Diebold–Mariano (Harvey et al., Newey–West, L = 4) contra la climatología y las persistencias, con p de Holm |
+| `diebold_mariano.csv` | Las mismas pruebas contra el objetivo propio de cada sistema (habilidad aparente) |
+| `seleccion.csv` | Error de validación cruzada y de validación de cada modelo, y p de Diebold–Mariano frente al mejor |
+| `seleccion_e_hibridos.json` | Modelo elegido y motivo (regla de parsimonia), pesos del apilamiento y de la votación, hiperparámetros óptimos, versiones de las librerías y huellas SHA-256 |
+
+### Regenerar las tablas del artículo
+
+```bash
+python scripts/articulo/regenerar_tablas.py
+```
+
+El script lee solo `resultados_articulo/` (no reentrena ni necesita datos de la ANA) y escribe en
+`resultados_articulo/tablas/` el bloque a 1 mes de la Tabla 1, la Tabla I.7 (métricas del sistema D),
+la Tabla I.9 (configuración de los sistemas y pesos de los híbridos) y una verificación de que los
+sistemas B y D usan exactamente los mismos 33 predictores y solo difieren en el objetivo.
+Requiere `pandas` y `numpy`. Entorno de las corridas: Python 3.11.9, scikit-learn 1.9.1, XGBoost 3.2.0,
+Optuna 5.0.0, SHAP 0.51.0 (Windows 11, AMD Ryzen 5 3450U, 16 GB de RAM).
+
 ## Datos no incluidos
 
 El repositorio no incluye los caudales y lluvias de la Autoridad Nacional del Agua (ANA), porque

@@ -1,0 +1,81 @@
+{
+ "etiqueta": "sistema_NASA_h1",
+ "id_corrida": "62b2a15b-4af5-499d-b15c-ee94ea1b06a0",
+ "criterio_seleccion": "validacion_parsimonia",
+ "modelo_elegido": "xgboost",
+ "notas_seleccion": [
+  "XGBoost no difiere significativamente de SVR-RBF en la validación (Diebold-Mariano p ≥ 0,05) y es más interpretable: se aplica la regla de parsimonia."
+ ],
+ "pesos_apilamiento": {
+  "random_forest": 0.0317814048277174,
+  "xgboost": 0.17663675785296445,
+  "svm": 0.8958062858651904
+ },
+ "pesos_votacion": {
+  "random_forest": 0.22188963023280991,
+  "xgboost": 0.2676188310258605,
+  "svm": 0.5104915387413296
+ },
+ "mejores_parametros": {
+  "random_forest": {
+   "max_depth": 12,
+   "min_samples_leaf": 4,
+   "max_features": 0.9575695011121192,
+   "max_samples": 0.538846270600718
+  },
+  "xgboost": {
+   "learning_rate": 0.01024557446045074,
+   "max_depth": 6,
+   "min_child_weight": 8,
+   "subsample": 0.5207391310422306,
+   "colsample_bytree": 0.7786289513998818,
+   "reg_lambda": 0.02624112365686079
+  },
+  "svm": {
+   "C": 11.722472500677435,
+   "gamma": 0.0011549498347280434,
+   "epsilon": 0.16925544665345357
+  },
+  "stacking": {
+   "alpha": 6.309573444801936
+  },
+  "voting": {
+   "p": 4.0
+  }
+ },
+ "friedman_cv": {
+  "chi2": 15.840000000000003,
+  "p": 0.0032415487523358207,
+  "rangos_medios": {
+   "random_forest": 4.8,
+   "xgboost": 4.2,
+   "svm": 1.8,
+   "stacking": 1.8,
+   "voting": 2.4
+  }
+ },
+ "versiones": {
+  "python": "3.11.9",
+  "sistema": "Windows-10-10.0.26200-SP0",
+  "numpy": "2.4.6",
+  "pandas": "3.1.1",
+  "scipy": "1.17.1",
+  "sklearn": "1.9.1",
+  "xgboost": "3.2.0",
+  "optuna": "5.0.0",
+  "shap": "0.51.0",
+  "streamlit": "1.67.0",
+  "plotly": "7.1.0",
+  "matplotlib": "3.11.2",
+  "joblib": "1.6.0"
+ },
+ "sha256_datos": "9ec8474146c392091491f955b694d9090d2fe701b1babb9897af33337e001025",
+ "sha256_modelos": {
+  "random_forest": "be24b84033f751d81ee5dd044e16476990e61324f3627f521bf7f105f955368a",
+  "xgboost": "f13d72bdd016f3a520efc5f211281f84e9e5db2e73f320b8dd473f31131f4296",
+  "svm": "dd3785ffeee62c696bc49adcfb8670a1e1a770b49456dadcf14d36d45b54f423",
+  "stacking": "2412d4963f1cefc1bbb308b8c5dfa33d73d5515712222895c6910b944e97e48d",
+  "voting": "c259163dcaeebd9ba9f1a75601be700bdf370f671a61d5ff9fb1c95dc705d0a5"
+ },
+ "duracion_min": 21.48
+}

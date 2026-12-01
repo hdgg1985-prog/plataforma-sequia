@@ -1,0 +1,4 @@
+Pares punto-mes comunes a B y D: 913
+Predictores comparados: 33; distintos: ninguno
+Objetivo de entrenamiento igual: False (B usa el SPI-3 de CHIRPS y D el de PISCOp)
+Juez igual: True

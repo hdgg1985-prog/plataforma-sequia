@@ -1,0 +1,79 @@
+{
+ "etiqueta": "sistema_D_h1",
+ "id_corrida": "a631a721-0beb-4c01-88da-825bd51b2016",
+ "criterio_seleccion": "validacion_parsimonia",
+ "modelo_elegido": "stacking",
+ "notas_seleccion": [],
+ "pesos_apilamiento": {
+  "random_forest": 0.4371818760237888,
+  "xgboost": 0.0,
+  "svm": 0.49216437418063297
+ },
+ "pesos_votacion": {
+  "random_forest": 0.34966421705472883,
+  "xgboost": 0.3058024614900657,
+  "svm": 0.34453332145520543
+ },
+ "mejores_parametros": {
+  "random_forest": {
+   "max_depth": 12,
+   "min_samples_leaf": 2,
+   "max_features": 0.22114034606837993,
+   "max_samples": 0.6645867677425576
+  },
+  "xgboost": {
+   "learning_rate": 0.020155801320719396,
+   "max_depth": 3,
+   "min_child_weight": 9,
+   "subsample": 0.6498996822643129,
+   "colsample_bytree": 0.4196025369691869,
+   "reg_lambda": 0.013066737429705235
+  },
+  "svm": {
+   "C": 33.203711289237816,
+   "gamma": 0.0017104371839894402,
+   "epsilon": 0.14827119479289197
+  },
+  "stacking": {
+   "alpha": 15.848931924611142
+  },
+  "voting": {
+   "p": 2.3000000000000003
+  }
+ },
+ "friedman_cv": {
+  "chi2": 5.6000000000000085,
+  "p": 0.23107823797582752,
+  "rangos_medios": {
+   "random_forest": 2.6,
+   "xgboost": 4.0,
+   "svm": 3.2,
+   "stacking": 3.4,
+   "voting": 1.8
+  }
+ },
+ "versiones": {
+  "python": "3.11.9",
+  "sistema": "Windows-10-10.0.26200-SP0",
+  "numpy": "2.4.6",
+  "pandas": "3.1.1",
+  "scipy": "1.17.1",
+  "sklearn": "1.9.1",
+  "xgboost": "3.2.0",
+  "optuna": "5.0.0",
+  "shap": "0.51.0",
+  "streamlit": "1.67.0",
+  "plotly": "7.1.0",
+  "matplotlib": "3.11.2",
+  "joblib": "1.6.0"
+ },
+ "sha256_datos": "9e2420cd231f4c54868e9ec8be7eec8a5fa34241e95d4c46cf528f9136017940",
+ "sha256_modelos": {
+  "random_forest": "2607dfa57a2886374df8e4f6a4f7d0363f6e476f0263c302e7074505dc60f324",
+  "xgboost": "b34bd98134a55167f71af4178735101826bfbb43eb9ce4351aa8f63a7ca287c6",
+  "svm": "2fda992d5bb9cf0d9e13fe4f90f3e6a2c2e108980c2f7e9b463c3d467f07b711",
+  "stacking": "71dad599e836cec77e8c0f12a27e2226499ee5392645811199b7ab476ffe9a84",
+  "voting": "e003d9834274e49364e83e5f708f62d5859c03f2a4b8e02a30bde4927fa85d67"
+ },
+ "duracion_min": 16.27
+}

@@ -1,0 +1,8 @@
+Sistema o referencia,Modelo elegido,R² propio,SS propio,RMSE (SPI),r,SS [IC95],p de Holm,n pares
+NASA POWER → NASA POWER,XGBoost,"0,61","0,69","1,208","0,18","-0,334 [-0,90; -0,03]","0,110",952
+CHIRPS → CHIRPS,XGBoost,"0,48","0,50","1,198","0,23","-0,355 [-0,70; -0,09]","0,023",913
+CHIRPS → PISCOp,Apilamiento,"0,07","0,08","0,985","0,33","0,078 [-0,05; 0,19]","0,861",922
+Persistencia de CHIRPS,,,,"1,462","0,20","-1,018","< 0,001",913
+Persistencia de NASA POWER,,,,"1,413","0,11","-0,827","0,006",952
+Persistencia de PISCOp,,,,"0,916","0,60","0,203","0,038",922
+Climatología,,,,"1,026",,"0,000",,922

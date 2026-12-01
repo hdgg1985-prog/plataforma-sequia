@@ -1,0 +1,81 @@
+{
+ "etiqueta": "sistema_B_h1",
+ "id_corrida": "4fb92c78-a54a-4ab7-8096-bea1c084661f",
+ "criterio_seleccion": "validacion_parsimonia",
+ "modelo_elegido": "xgboost",
+ "notas_seleccion": [
+  "XGBoost no difiere significativamente de SVR-RBF en la validación (Diebold-Mariano p ≥ 0,05) y es más interpretable: se aplica la regla de parsimonia."
+ ],
+ "pesos_apilamiento": {
+  "random_forest": 0.02590611288113053,
+  "xgboost": 0.024642711712140605,
+  "svm": 0.904703519621806
+ },
+ "pesos_votacion": {
+  "random_forest": 0.29695286307738167,
+  "xgboost": 0.30052734235460876,
+  "svm": 0.40251979456800957
+ },
+ "mejores_parametros": {
+  "random_forest": {
+   "max_depth": 10,
+   "min_samples_leaf": 5,
+   "max_features": 0.43371571882817456,
+   "max_samples": 0.6831809216468459
+  },
+  "xgboost": {
+   "learning_rate": 0.02555486911311458,
+   "max_depth": 4,
+   "min_child_weight": 3,
+   "subsample": 0.5145237174257712,
+   "colsample_bytree": 0.7960538900121561,
+   "reg_lambda": 1.6431939366755073
+  },
+  "svm": {
+   "C": 4.981169477218215,
+   "gamma": 0.001663486768525301,
+   "epsilon": 0.0214335731129215
+  },
+  "stacking": {
+   "alpha": 0.001
+  },
+  "voting": {
+   "p": 4.0
+  }
+ },
+ "friedman_cv": {
+  "chi2": 8.64,
+  "p": 0.07075538044580083,
+  "rangos_medios": {
+   "random_forest": 3.8,
+   "xgboost": 4.4,
+   "svm": 2.4,
+   "stacking": 2.4,
+   "voting": 2.0
+  }
+ },
+ "versiones": {
+  "python": "3.11.9",
+  "sistema": "Windows-10-10.0.26200-SP0",
+  "numpy": "2.4.6",
+  "pandas": "3.1.1",
+  "scipy": "1.17.1",
+  "sklearn": "1.9.1",
+  "xgboost": "3.2.0",
+  "optuna": "5.0.0",
+  "shap": "0.51.0",
+  "streamlit": "1.67.0",
+  "plotly": "7.1.0",
+  "matplotlib": "3.11.2",
+  "joblib": "1.6.0"
+ },
+ "sha256_datos": "dda40b5c5b25419bae51c6311e36d74ddda344f9ce67602de54c950419253ea9",
+ "sha256_modelos": {
+  "random_forest": "c47ee54677f26319681265d0d8d74e62eaf70d3bfd96bf898c9611b1cdb871bd",
+  "xgboost": "f0393a926487b679e35c411d95dbba69e4c70dd39d8e9c7daf86760e6506d004",
+  "svm": "3caf657290f0e5ff8dae39d23242a22569e3c1a61eda18b5ad272b8391d3d0db",
+  "stacking": "083c03b0d1e6daba1233ecb28ff90c4175db65819c7c7bff8377be5ca596a636",
+  "voting": "b9bcf646fb81566411cab3a16fd56243046dbc1ba94a673d8f18b46dc8157730"
+ },
+ "duracion_min": 12.02
+}

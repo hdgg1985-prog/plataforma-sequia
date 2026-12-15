@@ -99,6 +99,23 @@ sistemas B y D usan exactamente los mismos 33 predictores y solo difieren en el 
 Requiere `pandas` y `numpy`. Entorno de las corridas: Python 3.11.9, scikit-learn 1.9.1, XGBoost 3.2.0,
 Optuna 5.0.0, SHAP 0.51.0 (Windows 11, AMD Ryzen 5 3450U, 16 GB de RAM).
 
+### Línea base de regresión lineal
+
+```bash
+python scripts/articulo/linea_base_regresion.py <carpeta_salida>
+```
+
+Ajusta una regresión lineal por mínimos cuadrados con los mismos 33 predictores, la misma partición,
+los mismos cinco pliegues y el mismo preprocesamiento (winsorización, imputación por la mediana y
+escalado) que los cinco modelos, en los sistemas NASA, B y D a 1 y 3 meses, y la califica igual que
+ellos contra el SPI-3 de PISCOp (habilidad con IC95 y Diebold–Mariano con Holm frente a la
+climatología, la persistencia operativa y los cinco modelos). Lee solo
+[`resultados_articulo/linea_base/`](resultados_articulo/linea_base), con una subcarpeta por sistema y
+horizonte: tabla de modelado (`tabla_modelado.csv`), configuración (`corrida.json`), predicciones de
+validación y de prueba de los cinco modelos y error por pliegue (`cv_rmse_pliegues.csv`). Antes de
+calificar comprueba que la partición reproduce exactamente las filas de validación y de prueba de
+cada corrida. Tarda menos de un minuto.
+
 ## Datos no incluidos
 
 El repositorio no incluye los caudales y lluvias de la Autoridad Nacional del Agua (ANA), porque

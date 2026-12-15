@@ -1,0 +1,61 @@
+{
+ "corrida": "62b2a15b-4af5-499d-b15c-ee94ea1b06a0",
+ "etiqueta": "sistema_NASA_h1",
+ "ganador": "xgboost",
+ "sha256_datos": "9ec8474146c392091491f955b694d9090d2fe701b1babb9897af33337e001025",
+ "config": {
+  "col_fecha": "date",
+  "col_fecha_objetivo": "target_date",
+  "col_grupo": "station_code",
+  "col_objetivo": "y_spi3",
+  "predictores": [
+   "p_log",
+   "p_log_lag1",
+   "p_log_lag2",
+   "p_sum3_log",
+   "p_sum6_log",
+   "p_sum12_log",
+   "spi1",
+   "spi3",
+   "spi6",
+   "spi12",
+   "spi3_lag1",
+   "spi3_lag2",
+   "spi3_delta",
+   "t2m_c",
+   "t2m_anom",
+   "dtr_c",
+   "rh_pct",
+   "rh_anom",
+   "wind_ms",
+   "radiation_mj",
+   "evap_flux_mj",
+   "oni",
+   "oni_lag1",
+   "oni_lag3",
+   "oni_delta3",
+   "month_sin",
+   "month_cos",
+   "tmonth_sin",
+   "tmonth_cos",
+   "latitude",
+   "longitude",
+   "elevation_m",
+   "is_sierra"
+  ]
+ },
+ "particion": {
+  "modo": "anclado",
+  "embargo": 2,
+  "horizonte": 1,
+  "frac_prueba": 0.15,
+  "inicio_prueba": "2015-01-01",
+  "frac_validacion": 0.15,
+  "frac_entrenamiento": 0.7
+ },
+ "cv": {
+  "n_pliegues": 5,
+  "frac_inicial": 0.4,
+  "alinear_anios": false
+ }
+}
